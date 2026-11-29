@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.9.14"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.9.15"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -156,6 +156,12 @@ static NSMutableDictionary *sSLFakeUsers = nil;       // uid -> 对方真实 AWE
 static void SLProfResetPainted(void);                 // 还原被我们直接改过图的视图
 static void SLProfRememberRealNick(NSString *uid, NSString *name);   // 记下某个号的真实昵称（落盘）
 static void SLProfOnMasterOff(void);                  // 总开关关掉后清场（贴图 / 作品源 / 巡检状态）
+static void SLProfPanelCacheDrop(void);               // 作废「当前在账号面板」的缓存（切页那一瞬不能留）
+static void SLProfStatRemember(NSString *tag, id v);  // 门没开时被画上屏的真实数字，记一份
+static void SLProfFixStatLabels(void);                // 巡检里把真实数字换回预设值
+static void SLProfKickRefreshIfStale(void);           // 作品列表还是上一个号的，替用户拉一次
+static void SLProfRestoreRealOnMe(void);              // 关掉总开关后把残留文字/图刷回真实值
+static NSTimeInterval sSLRestoreUntil = 0;            // 关掉 / 换号后的几秒内才跑「刷回真实值」
 static void SLApplySnapExtras(NSDictionary *snap);    // 定义在「认证 / 学校」段，套用快照时要用
 static NSString *SLExtraStr(NSString *field);         // 同上，认证 / 学校要用
 static void SLProfCoverPrefetch(void);                // 定义在「封面」段，套用后先把原图存一份
@@ -792,6 +798,9 @@ static void SLProfSetAcct(NSString *uid) {
     sSLCoverMissLog = 0;
     sSLMyModel = nil;               // 换号了，上一个号的真实资料不能拿来比对
     sSLWasOnMe = NO;                // 巡检下一拍按新号重来
+    SLProfPanelCacheDrop();         // 面板已经退了，别再让新页面以为「还在面板里」
+    // 换号后这几秒允许跑「把残留刷回真实值」（总开关关着时尤其需要）
+    sSLRestoreUntil = [NSProcessInfo processInfo].systemUptime + 8.0;
 
     SLLog(@"PROF| 已切到账号 %@（预设按账号独立，互不清空）", uid);
     SLLog(@"PROF| 本账号预设：昵称=%@ 赞=%@ 背景=%@ 头像=%@ 作品源=%@",
@@ -962,6 +971,10 @@ static BOOL SLProfGateLoose(void) {
     // 原来只看「我页出现过」的闩，滑到别人主页后闩还开着 ——
     // 别人的作品会被按伪装对象再换一次，切回自己号时数据就串了。
     if (sSLProfKindVal == -1) { sSLProfOnMePage = NO; return NO; }
+    // 账号切换面板盖在「我」页上面时，背后的主页还在渲染。
+    // 获赞 / 粉丝这种「一屏只渲染一次」的字段要是赶上这几帧，真实值就被画上去了，
+    // 之后无论怎么切都不会再刷新 —— 用户说的「有的时候切完号点赞数是真值」就是它。
+    if (sSLProfOnMePage && SLProfInAccountPanel()) return YES;
     return sSLProfOnMePage || sSLProfKindVal == 1;
 }
 
@@ -1002,12 +1015,18 @@ static NSString *SLProfModelUID(id model) {
 // 用户报的「A 看 B 是伪装的号不是原号」就是这条。
 // 这条规则本来只服务一个场景：切换面板会把好几个号同时渲染出来，那几个 model 不是当前号。
 // 所以现在收窄到「面板页才生效」，别的页面一个字都不换。
+static NSTimeInterval sSLPanelCacheUntil = 0;
+static BOOL sSLPanelCached = NO;
+
+// 从面板切回「我」页的那一下必须立刻作废缓存：
+// 原来缓存 0.2 秒，新页面的 header 有整整 0.2 秒被当成「还在面板里」，
+// 于是刚切过来的号被按预设改写名字 / 头像 / 简介 —— 用户「切完号还有残留」就是它。
+static void SLProfPanelCacheDrop(void) { sSLPanelCacheUntil = 0; }
+
 static BOOL SLProfInAccountPanel(void) {
     if (![NSThread isMainThread]) return NO;
-    static NSTimeInterval sUntil = 0;
-    static BOOL sCached = NO;
     NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
-    if (now < sUntil) return sCached;
+    if (now < sSLPanelCacheUntil) return sSLPanelCached;
     BOOL hit = NO;
     UIViewController *vc = SLProfTopVC();
     for (int i = 0; i < 5 && vc; i++) {
@@ -1019,12 +1038,13 @@ static BOOL SLProfInAccountPanel(void) {
         }
         vc = vc.presentingViewController;
     }
-    sCached = hit;
-    sUntil = now + 0.2;
+    sSLPanelCached = hit;
+    sSLPanelCacheUntil = now + 0.05;      // 只够一次渲染，不会跨页泄漏
     return hit;
 }
 
 static id SLProfAltAccountStr(id model, NSString *key, id orig) {
+    if (!SLProfileEnabled()) return orig;          // 总开关关着：一个字都不许改（关掉后的残留就是漏了这条）
     if (!SLProfInAccountPanel()) return orig;      // 不是面板页：别人的名字一律原样
     NSString *uid = SLProfModelUID(model);
     if (!uid.length) return orig;
@@ -1153,11 +1173,27 @@ static BOOL h_shouldShowUniqueID(id self, SEL _cmd) {
 // 过亿（富文本）那条按用户要求不再特殊处理：认不出的类型一律原样放行，
 // 只把 NSString / NSNumber 两种常规返回值换掉。
 
+// 门没开的那几帧，组件算出来的真实数字会直接被画到标签上；获赞这种「一屏只渲染一次」
+// 的字段画上去就再也不会重刷（用户：「有的时候切完号，点赞数就失效了」）。
+// 这里把那份真实文本记下来，巡检拿它比对标签、换成预设值。
+static NSMutableDictionary *sSLStatReal = nil;
+
+static void SLProfStatRemember(NSString *tag, id v) {
+    if (!tag.length || ![v isKindOfClass:[NSString class]] || ![(NSString *)v length]) return;
+    if (sSLCapOn || sSLProfKindVal == -1) return;      // 别人主页上的数字不能算到我们头上
+    if (!sSLCurAcct.length) return;
+    if (!sSLStatReal) sSLStatReal = [NSMutableDictionary dictionary];
+    if (sSLStatReal.count > 16) [sSLStatReal removeAllObjects];
+    sSLStatReal[tag] = @{ @"uid": sSLCurAcct, @"text": v,
+                          @"ts": @([NSProcessInfo processInfo].systemUptime) };
+}
+
 #define SL_PROF_COUNT_HOOK(NAME, KEY, TAG, FIELD)                          \
     static id (*o_##NAME)(id, SEL, id);                                    \
     static id h_##NAME(id self, SEL _cmd, id item) {                       \
         id v = o_##NAME ? o_##NAME(self, _cmd, item) : nil;                \
-        if (!SLProfGateLoose()) { SLCapNoteValue(FIELD, v); return v; }    \
+        if (!SLProfGateLoose()) { SLCapNoteValue(FIELD, v);                \
+                                  SLProfStatRemember(TAG, v); return v; }  \
         long long n = 0;                                                   \
         if (!SLProfNumber(KEY, &n)) return v;                              \
         if (sSLProfHits < 20) { sSLProfHits++;                             \
@@ -2446,14 +2482,70 @@ static void SLProfSpoofPlayInList(id ds) {
     }
 }
 
+// 巡检最后一道兜底：把「画成真实值」的那几个统计标签换回预设值。
+// 只在记录还新鲜（5 秒内）时跑，换完就把记录删掉，不会每拍扫一遍视图树。
+static void SLProfFixStatLabels(void) {
+    if (!sSLStatReal.count) return;
+    if (!SLProfileEnabled() || !sSLCurAcct.length) return;
+    if (SLProfPageKind() != 1) return;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+
+    NSArray *pairs = @[@[@"praise", SLProfKeyLike], @[@"fans", SLProfKeyFollower],
+                       @[@"follow", SLProfKeyFollowing], @[@"friend", SLProfKeyFriend]];
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSMutableArray *used = [NSMutableArray array];
+    for (NSArray *p in pairs) {
+        NSDictionary *rec = sSLStatReal[p[0]];
+        if (![rec isKindOfClass:[NSDictionary class]]) continue;
+        if (![rec[@"uid"] isKindOfClass:[NSString class]] ||
+            ![rec[@"uid"] isEqualToString:sSLCurAcct]) continue;      // 换号了，上一号的记录作废
+        NSTimeInterval ts = [rec[@"ts"] doubleValue];
+        if (ts <= 0 || now - ts > 5.0) { [used addObject:p[0]]; continue; }
+        long long n = 0;
+        if (!SLProfNumber(p[1], &n) || n <= 0) continue;
+        NSString *fake = SLProfFormatCount(n);
+        NSString *real = rec[@"text"];
+        if (!fake.length || !real.length || [fake isEqualToString:real]) continue;
+        map[real] = fake;
+    }
+    if (!map.count) {
+        for (NSString *k in used) [sSLStatReal removeObjectForKey:k];
+        return;
+    }
+
+    UIViewController *top = SLProfTopVC();
+    if (!top.isViewLoaded) return;
+    int changed = 0;
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:top.view];
+    int guard = 0;
+    while (stack.count && guard++ < 1500) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if ([v isKindOfClass:[UILabel class]]) {
+            UILabel *lb = (UILabel *)v;
+            NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+            NSString *w = tx.length ? map[tx] : nil;
+            if (w.length && ![tx isEqualToString:w]) { lb.text = w; changed++; }
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    if (changed) SLLog(@"PROF| 把 %d 处画成真实值的数字换回预设值", changed);
+    [sSLStatReal removeAllObjects];       // 这一次已经处理过，别每拍重扫
+}
+
 #pragma mark - 账号切换面板里的昵称
 //
 // 面板里同时渲染好几个号，每个号各自的 cell 有可能不是 AWEUserModel。
 // 只在「这个 uid 不是当前登录号、而且它名下真的存过昵称预设」时才换，别人一律原样。
 
-typedef struct { Class cls; IMP imp; } SLAcctNickOrig;
-static SLAcctNickOrig sAcctNickOrig[64];
-static int sAcctNickN = 0;
+// 面板上每个号要显示的字段：0 昵称、1 头像、2 粉丝、3 获赞、4 作品、5 关注
+//
+// 0.9.14 只挂了 nickname —— 用户反馈「账号管理只有名字是伪装的，头像、粉丝还是真的」。
+// 与其一个个猜字段名，不如把白名单类上「长得像这几样东西」的无参 getter 全接过来。
+// 只接**返回对象**的（'@'）：返回整数的 getter 用 id 签名顶上去会写坏寄存器（ABI 不同）。
+typedef struct { Class cls; SEL sel; IMP imp; int kind; } SLAcctHookOrig;
+static SLAcctHookOrig sAcctHookOrig[192];
+static int sAcctHookN = 0;
 
 // 面板上见到的「uid → 真名」。面板的 cell 有可能不走任何 getter 而是自己缓存文本，
 // 所以这里顺手把每个号的真名记下来，SLProfFixPanelTree 拿它做「真名 → 预设名」的替换表。
@@ -2468,42 +2560,8 @@ static void SLProfRememberRealName(NSString *uid, NSString *name) {
     SLProfRememberRealNick(uid, name);        // 顺手落盘，下次开局也能用
 }
 
-static id SLProfAcctNickOrigIMP(id self, SEL _cmd) {
-    for (Class c = object_getClass(self); c; c = class_getSuperclass(c)) {
-        for (int i = 0; i < sAcctNickN; i++) {
-            if (sAcctNickOrig[i].cls == c)
-                return ((id (*)(id, SEL))sAcctNickOrig[i].imp)(self, _cmd);
-        }
-    }
-    return nil;
-}
-
-static id h_acctNick(id self, SEL _cmd) {
-    id v = SLProfAcctNickOrigIMP(self, _cmd);
-    if (![v isKindOfClass:[NSString class]] || ![(NSString *)v length]) return v;
-    // 只在账号切换面板里换。这些类平时也可能被别的界面拿去用，
-    // 少了这道闸就会出现「别处的名字也被改」。
-    if (!SLProfInAccountPanel()) return v;
-    NSString *uid = SLProfModelUID(self);
-    if (!uid.length) return v;
-    // 记真名（哪怕这个号没有预设，后面按真名匹配也用得上）
-    SLProfRememberRealName(uid, v);
-    NSString *n = SLProfStrForUID(SLProfKeyNickname, uid);
-    if (!n.length || [n isEqualToString:v]) return v;
-    static int sLoggedN = 0;
-    if (sLoggedN < 6) {
-        sLoggedN++;
-        SLLog(@"PROF| 账号面板里的号（%@）「%@」→「%@」", uid, v, n);
-    }
-    return n;
-}
-
-// 一个类上所有「名字类」的无参 getter 全挂上。
-// 面板的 cell 不一定是读 -nickname：可能是 displayName / showName / accountName /
-// userName / nickName…（0.9.12 只挂了 nickname，日志里确实调到了，界面却没变）。
-// 与其猜它读哪个，不如把这个类里长得像名字的都接过来；uid 取不到时原样返回，不会误伤。
-static BOOL SLProfNameLikeSelector(const char *sn) {
-    if (!sn || !*sn) return NO;
+static int SLProfAcctFieldKind(const char *sn) {
+    if (!sn || !*sn) return -1;
     char low[160];
     size_t k = 0;
     for (size_t i = 0; sn[i] && k < sizeof(low) - 1; i++) {
@@ -2511,42 +2569,129 @@ static BOOL SLProfNameLikeSelector(const char *sn) {
         low[k++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;   // 不用 tolower，少一个头文件依赖
     }
     low[k] = '\0';
-    if (strchr(low, ':')) return NO;              // 带参数的不碰
-    return strstr(low, "nickname") || strstr(low, "displayname") ||
-           strstr(low, "showname")   || strstr(low, "accountname") ||
-           strstr(low, "username")   || strstr(low, "nick_name")   ||
-           strstr(low, "nicknamefor")|| strstr(low, "nametoshow");
+    if (strchr(low, ':')) return -1;              // 带参数的不碰
+    if (strstr(low, "nickname") || strstr(low, "displayname") || strstr(low, "showname") ||
+        strstr(low, "accountname") || strstr(low, "username") || strstr(low, "nick_name") ||
+        strstr(low, "nicknamefor") || strstr(low, "nametoshow")) return 0;
+    if (strstr(low, "follower") || strstr(low, "fans") || strstr(low, "subscriber")) return 2;
+    if (strstr(low, "praise") || strstr(low, "digg") || strstr(low, "totallike") ||
+        strstr(low, "likecount") || strstr(low, "like_count")) return 3;
+    if (strstr(low, "aweme") || strstr(low, "workscount") || strstr(low, "videocount")) return 4;
+    if (strstr(low, "following") || strstr(low, "followcount")) return 5;
+    // 头像放最后判：avatarURL / avatarThumb / headImage… 都归它
+    if (strstr(low, "avatar") || strstr(low, "headimg") || strstr(low, "headimage") ||
+        strstr(low, "headurl") || strstr(low, "portrait")) return 1;
+    return -1;
 }
 
-static void SLProfHookAcctNameGetters(Class cls) {
+// 原来那个实现：按「类 + selector」查。同一类挂了好几个 getter 时，
+// 0.9.14 那种「只按类查」会把 A 的实现拿去顶 B，等于给页面喂了个错值。
+static IMP SLProfAcctOrigIMP(id self, SEL _cmd) {
+    for (Class c = object_getClass(self); c; c = class_getSuperclass(c)) {
+        for (int i = 0; i < sAcctHookN; i++) {
+            if (sAcctHookOrig[i].cls == c && sel_isEqual(sAcctHookOrig[i].sel, _cmd))
+                return sAcctHookOrig[i].imp;
+        }
+    }
+    return NULL;
+}
+
+static int SLProfAcctKindOf(SEL _cmd) {
+    for (int i = 0; i < sAcctHookN; i++)
+        if (sel_isEqual(sAcctHookOrig[i].sel, _cmd)) return sAcctHookOrig[i].kind;
+    return -1;
+}
+
+static id h_acctField(id self, SEL _cmd) {
+    IMP o = SLProfAcctOrigIMP(self, _cmd);
+    id v = o ? ((id (*)(id, SEL))o)(self, _cmd) : nil;
+    // 总开关关掉之后这里一个字都不能改。面板缓存经常在切号那一瞬还是「在面板里」，
+    // 新切过来的号就会被按预设改写 —— 用户「关掉伪装后名字头像简介还有残留」就是漏了这条。
+    if (!SLProfileEnabled()) return v;
+    if (!SLProfInAccountPanel()) return v;
+    NSString *uid = SLProfModelUID(self);
+    if (!uid.length) return v;
+    if (sSLCurAcct.length && [uid isEqualToString:sSLCurAcct]) return v;
+
+    int kind = SLProfAcctKindOf(_cmd);
+    if (kind == 0) {
+        if (![v isKindOfClass:[NSString class]] || ![(NSString *)v length]) return v;
+        SLProfRememberRealName(uid, v);       // 真名（哪怕这个号没预设，兜底改名也能用）
+        NSString *n = SLProfStrForUID(SLProfKeyNickname, uid);
+        if (!n.length || [n isEqualToString:v]) return v;
+        static int sLoggedN = 0;
+        if (sLoggedN < 6) {
+            sLoggedN++;
+            SLLog(@"PROF| 账号面板里的号（%@）「%@」→「%@」", uid, v, n);
+        }
+        return n;
+    }
+    if (kind == 1) {
+        NSString *url = SLProfStrForUID(SLProfKeyAvatar, uid);
+        if (!url.length) return v;
+        Class uc = objc_getClass("AWEURLModel");
+        // 必须原本就是一张图（v 是 AWEURLModel）：名字里带 avatar 但返回数组/dict 的
+        // getter 我们不能塞个 URLModel 回去，那样的返回值调用方一用就崩。
+        if (!uc || !v || ![v isKindOfClass:uc]) return v;
+        static NSMutableDictionary *cache = nil;
+        if (!cache) cache = [NSMutableDictionary dictionary];
+        NSString *ck = [NSString stringWithFormat:@"%@|%@", uid, url];
+        id m = cache[ck];
+        if (!m) {
+            m = SLProfURLModelFrom(url);
+            if (m) cache[ck] = m;
+        }
+        if (!m) return v;
+        static int sAvN = 0;
+        if (sAvN < 4) { sAvN++; SLLog(@"PANEL| 账号面板里的号（%@）头像换成预设那张", uid); }
+        return m;
+    }
+    // 2~5：粉丝 / 获赞 / 作品 / 关注
+    NSString *key = (kind == 2) ? SLProfKeyFollower :
+                    (kind == 3) ? SLProfKeyLike :
+                    (kind == 4) ? SLProfKeyAweme : SLProfKeyFollowing;
+    long long n = 0;
+    if (!SLProfNumberFromValue(SLProfStrForUID(key, uid), &n)) return v;
+    if ([v isKindOfClass:[NSNumber class]]) return @(n);
+    if ([v isKindOfClass:[NSString class]]) return SLProfFormatCount(n);
+    return v;
+}
+
+// 一个类上所有「像昵称 / 头像 / 数字」的无参、返回对象的 getter 全挂上。
+// 面板的 cell 不一定是读 -nickname：可能是 accountNickname / avatarThumb / followerCount…
+static void SLProfHookAcctFields(Class cls) {
     if (!cls) return;
     unsigned int mn = 0;
     Method *ms = class_copyMethodList(cls, &mn);
     if (!ms) return;
     int added = 0;
-    for (unsigned int i = 0; i < mn && sAcctNickN < 64; i++) {
+    for (unsigned int i = 0; i < mn && sAcctHookN < 192; i++) {
         SEL sel = method_getName(ms[i]);
         const char *sn = sel_getName(sel);
-        if (!SLProfNameLikeSelector(sn)) continue;
         if (method_getNumberOfArguments(ms[i]) != 2) continue;
         char *ret = method_copyReturnType(ms[i]);
         char c = ret ? ret[0] : 0;
         if (ret) free(ret);
         if (c != '@') continue;
+        int kind = SLProfAcctFieldKind(sn);
+        if (kind < 0) continue;
         IMP imp = method_getImplementation(ms[i]);
-        if (imp == (IMP)h_acctNick) continue;
+        if (imp == (IMP)h_acctField) continue;
         BOOL dup = NO;
-        for (int j = 0; j < sAcctNickN; j++)
-            if (sAcctNickOrig[j].cls == cls && sAcctNickOrig[j].imp == imp) { dup = YES; break; }
+        for (int j = 0; j < sAcctHookN; j++)
+            if (sAcctHookOrig[j].cls == cls && sel_isEqual(sAcctHookOrig[j].sel, sel)) { dup = YES; break; }
         if (dup) continue;
-        sAcctNickOrig[sAcctNickN].cls = cls;
-        sAcctNickOrig[sAcctNickN].imp = imp;
-        sAcctNickN++;
-        method_setImplementation(ms[i], (IMP)h_acctNick);
+        sAcctHookOrig[sAcctHookN].cls = cls;
+        sAcctHookOrig[sAcctHookN].sel = sel;
+        sAcctHookOrig[sAcctHookN].imp = imp;
+        sAcctHookOrig[sAcctHookN].kind = kind;
+        sAcctHookN++;
+        method_setImplementation(ms[i], (IMP)h_acctField);
         added++;
     }
     free(ms);
-    if (added) SLLog(@"PROF| 账号面板：%@ 挂了 %d 个名字 getter", NSStringFromClass(cls), added);
+    if (added) SLLog(@"PROF| 账号面板：%@ 挂了 %d 个字段 getter（名字 / 头像 / 数字）",
+                     NSStringFromClass(cls), added);
 }
 
 // getter 之外再兜两层。
@@ -2757,6 +2902,7 @@ static void SLProfPanelWalkWindows(NSDictionary *map, int *labels, int *matched)
 // 只在这个页面干活，别的页面一拍都不多花
 static void SLProfFixAccountPanelIfVisible(void) {
     if (![NSThread isMainThread]) return;
+    if (!SLProfileEnabled()) return;          // 关掉之后面板一律显示真名真头像
     static NSTimeInterval sLast = 0;
     NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
     if (now - sLast < 0.35) return;
@@ -2796,6 +2942,7 @@ static BOOL sSLAvatarBusy = NO;      // 防止 getter 里再回调自己
 // 不是当前号、但自己也存过伪装头像（账号切换面板里的其他号）→ 按那份 URL 重建
 static id SLProfAltAvatar(id model, id orig, NSString *getter) {
     if (sSLAvatarBusy) return orig;
+    if (!SLProfileEnabled()) return orig;     // 总开关关着：头像也一个字都不许换
     // 同上：只在账号切换面板里给「没切到的号」换头像。
     // 不然别人主页（尤其是自己的另一个号）头像也会被换成预设的那张。
     if (!SLProfInAccountPanel()) return orig;
@@ -3362,6 +3509,7 @@ static void h_profEnterPage(id self, SEL _cmd, BOOL animated) {
     if (!sSLProfOnMePage) SLLog(@"PROF| 进入本人主页（%@）", NSStringFromClass([self class]));
     sSLProfOnMePage = YES;
     sSLProfGateUntil = 0;
+    SLProfPanelCacheDrop();          // 已经从面板回到我页了
     sSLWasOnMe = YES;
     // 每次进来都算新的一代：作品要重新按对方 id 拉，不能因为「这个号刷过」就跳过
     sSLWorksGen++;
@@ -3453,6 +3601,191 @@ static void SLProfCheckCrashMark(void) {
     }
 }
 
+// ── 作品：切号后不用再手动下拉 ────────────────────────────────────────────────
+//
+// 「进页就刷」这条路 0.9.5 / 0.9.7 走过两次，两次都是我们的刷新和页面首刷撞在同一个
+// dataSource 上，IGListKit 前后账对不上 → 信号级硬崩。所以这次条件卡得很死：
+//   · 只在「我页」、页面已经站稳 2 秒以上（首刷肯定回来了）
+//   · 只在列表里装的确实是别人的作品时动手
+//   · 每次换号只拉一次，两次之间至少隔 6 秒
+//   · 走抖音自己的下拉刷新入口（refreshDataIsPullRefresh:），它内部就是完整的
+//     加载 → setDataSource: → adapter 更新，我们一步都不绕
+// 换号后「作品还是上一个号的，要下拉才刷新」就是靠这条修掉的。
+static NSTimeInterval sSLRefreshLastAt = 0;
+static NSTimeInterval sSLSeenOnMeAt = 0;      // 这一轮开始停在「我」页的时刻（2 秒后才允许动手）
+static int sSLRefreshKickedGen = -1;
+
+static void SLProfKickRefreshIfStale(void) {
+    if (![NSThread isMainThread]) return;
+    if (sSLProfSafeMode) return;
+    if (sSLProfKindVal != 1) { sSLSeenOnMeAt = 0; return; }   // 只在我页
+    if (sSLRefreshKickedGen == sSLWorksGen) return;           // 这一代已经查过了
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    // 站稳 2 秒再动手：页面自己的首刷必须已经回来，否则就是 0.9.5 那次硬崩
+    if (sSLSeenOnMeAt <= 0) { sSLSeenOnMeAt = now; return; }
+    if (now - sSLSeenOnMeAt < 2.0) return;
+    if (now - sSLRefreshLastAt < 6.0) return;
+
+    NSArray *vcs = SLProfWorksVCs();
+    if (!vcs.count) return;
+    UIViewController *vc = vcs.firstObject;
+    if (!vc.isViewLoaded || !vc.view.window) return;
+
+    id dm = SLProfCallObj(vc, @"dataManager");
+    id ds = dm ? SLProfCallObj(dm, @"dataSource") : nil;
+    if (![ds isKindOfClass:[NSArray class]] || ![(NSArray *)ds count]) return;
+
+    // 该看到谁：作品伪装开着就是伪装对象，关着就是我自己
+    NSString *expect = SLProfWorksEnabled() ? sSLWorkWant : nil;
+    if (!expect.length) expect = sSLProfMyUID;
+    if (!expect.length) return;
+
+    NSUInteger n = [(NSArray *)ds count];
+    NSUInteger probe = n < 6 ? n : 6;
+    BOOL stale = NO;
+    for (NSUInteger i = 0; i < probe; i++) {
+        NSString *a = SLProfAwemeAuthorUID(((NSArray *)ds)[i]);
+        if (a.length && ![a isEqualToString:expect]) { stale = YES; break; }
+    }
+    if (!stale) { sSLRefreshKickedGen = sSLWorksGen; return; }   // 已经对了，这一代不用再查
+
+    SEL pull = NSSelectorFromString(@"refreshDataIsPullRefresh:completion:");
+    SEL plain = NSSelectorFromString(@"refreshDataWithCompletion:");
+    Method m = [vc respondsToSelector:pull] ? class_getInstanceMethod(object_getClass(vc), pull) : NULL;
+    if (!m && [vc respondsToSelector:plain])
+        m = class_getInstanceMethod(object_getClass(vc), plain);
+    if (!m) return;
+
+    sSLRefreshKickedGen = sSLWorksGen;
+    sSLRefreshLastAt = now;
+    SLProfStep(@"works.refresh");
+    SLLog(@"WORKS| 列表还是别人的（该看到 %@），替用户拉一次（走抖音自己的下拉刷新入口）", expect);
+    @try {
+        void (^done)(void) = ^{};
+        if (sel_isEqual(method_getName(m), pull)) {
+            ((void (*)(id, SEL, BOOL, id))method_getImplementation(m))(vc, pull, YES, done);
+        } else {
+            ((void (*)(id, SEL, id))method_getImplementation(m))(vc, plain, done);
+        }
+    } @catch (NSException *e) {
+        SLLog(@"WORKS| 替用户刷新时出异常：%@", e.reason ?: @"?");
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ SLProfStepDone(@"works.refresh"); });
+}
+
+// ── 关掉总开关后：把页面上残留的「预设文字 / 预设头像」刷回真实值 ──────────────
+//
+// 关掉之后所有 getter 都返回真值，所以「问页面要 model」拿到的就是真名 / 真简介，
+// 剩下的事只是把还写着预设内容的那几处换回来。以前这里什么都不做，
+// 用户看到的就是「关掉伪装、切换账号后名字头像简介还是伪装的」。
+static NSDictionary *SLProfFakeNames(void) {
+    static NSDictionary *sCache = nil;
+    static NSTimeInterval sUntil = 0;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (sCache && now < sUntil) return sCache;
+    sUntil = now + 3.0;
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *prefix = [SLProfKeyRealNick stringByAppendingString:@"."];
+    for (NSString *k in [d dictionaryRepresentation]) {
+        if (![k isKindOfClass:[NSString class]] || ![k hasPrefix:prefix]) continue;
+        if (k.length <= prefix.length) continue;
+        NSString *uid = [k substringFromIndex:prefix.length];
+        id r = [d objectForKey:k];
+        if (![r isKindOfClass:[NSString class]] || ![(NSString *)r length]) continue;
+        NSString *fake = SLProfStrForUID(SLProfKeyNickname, uid);
+        if (fake.length && ![fake isEqualToString:r]) map[fake] = r;
+    }
+    NSString *curFake = SLProfStr(SLProfKeyNickname);
+    if (curFake.length && sSLMyRealNick.length && ![curFake isEqualToString:sSLMyRealNick])
+        map[curFake] = sSLMyRealNick;
+    sCache = [map copy];
+    return sCache;
+}
+
+static NSSet *SLProfFakeSignatures(void) {
+    static NSSet *sCache = nil;
+    static NSTimeInterval sUntil = 0;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (sCache && now < sUntil) return sCache;
+    sUntil = now + 3.0;
+    NSMutableSet *set = [NSMutableSet set];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *prefix = [SLProfKeyRealNick stringByAppendingString:@"."];
+    for (NSString *k in [d dictionaryRepresentation]) {
+        if (![k isKindOfClass:[NSString class]] || ![k hasPrefix:prefix]) continue;
+        if (k.length <= prefix.length) continue;
+        NSString *uid = [k substringFromIndex:prefix.length];
+        NSString *sig = SLProfStrForUID(SLProfKeySignature, uid);
+        if (sig.length) [set addObject:sig];
+    }
+    NSString *curSig = SLProfStr(SLProfKeySignature);
+    if (curSig.length) [set addObject:curSig];
+    sCache = [set copy];
+    return sCache;
+}
+
+static void SLProfRestoreRealOnMe(void) {
+    if (![NSThread isMainThread]) return;
+    if (SLProfileEnabled()) return;                     // 只在关掉的时候干活
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (now > sSLRestoreUntil) return;                  // 只在关掉 / 换号后的几秒内跑
+    if (SLProfPageKind() != 1) return;
+    static NSTimeInterval sLast = 0;
+    if (now - sLast < 0.9) return;
+    sLast = now;
+
+    UIViewController *top = SLProfTopVC();
+    if (!top.isViewLoaded || !top.view.window) return;
+    id um = SLProfCallObj(top, @"userModel");
+    id rn = SLProfCallObj(um, @"nickname");
+    id rs = SLProfCallObj(um, @"signature");
+    NSString *realNick = [rn isKindOfClass:[NSString class]] ? rn : nil;
+    NSString *realSig  = [rs isKindOfClass:[NSString class]] ? rs : nil;
+
+    NSDictionary *names = SLProfFakeNames();
+    NSSet *sigs = SLProfFakeSignatures();
+    if (names.count || sigs.count) {
+        int changed = 0, seen = 0;
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:top.view];
+        int guard = 0;
+        while (stack.count && guard++ < 1500) {
+            UIView *v = stack.lastObject;
+            [stack removeLastObject];
+            if ([v isKindOfClass:[UILabel class]]) {
+                UILabel *lb = (UILabel *)v;
+                NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+                seen++;
+                if (tx.length && realNick.length && names[tx] && ![tx isEqualToString:realNick]) {
+                    lb.text = realNick;
+                    changed++;
+                } else if (tx.length && realSig.length && [sigs containsObject:tx] &&
+                           ![tx isEqualToString:realSig]) {
+                    lb.text = realSig;
+                    changed++;
+                }
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+        if (changed) SLLog(@"PROF| 关掉后把 %d 处残留文字刷回真实值（扫了 %d 个标签）", changed, seen);
+    }
+
+    // 头像：把大方形那颗按「页面上真实 model」的地址重新贴一次（只贴一次，别每拍重下）
+    NSString *realAv = SLProfAvatarURL(um);
+    static NSString *sLastAv = nil;
+    if (realAv.length && ![realAv isEqualToString:sLastAv]) {
+        CGFloat w = 0;
+        UIImageView *iv = SLProfBigSquareImage(top.view, top.view.window, &w);
+        if (iv && w >= 44.0) {
+            sLastAv = [realAv copy];
+            SLPaint(iv, realAv);
+            SLLog(@"PROF| 关掉后把头像按真实地址重贴一次");
+        }
+    }
+    SLProfResetPainted();     // 我们自己贴过、还没还原的（背景 / 头像）一次性还原
+}
+
 static BOOL sSLProfLastOn = YES;      // 上一拍总开关的状态（用来抓「刚被关掉」那一下）
 
 static void SLProfTick(void) {
@@ -3461,9 +3794,25 @@ static void SLProfTick(void) {
     if (sInTick) return;              // 定时器在 CommonModes 里，滚动时会重入，必须挡一下
     sInTick = YES;
 
+    // 每一步单独兜异常：万一抖音某个版本在某个环节抛异常，
+    // 顶多是这一项不生效，不能把整个 App 带走。
+#define SL_TICK_STEP(NAME, CODE)                                          \
+    @try { CODE; }                                                        \
+    @catch (NSException *e) {                                             \
+        static BOOL sOnce_##NAME = NO;                                     \
+        if (!sOnce_##NAME) { sOnce_##NAME = YES;                           \
+            SLLog(@"PROF| 巡检「%s」出异常：%@", #NAME, e.reason ?: @"?"); } \
+    }
+
     if (!SLProfileEnabled()) {
-        if (sSLProfLastOn) { sSLProfLastOn = NO; SLProfOnMasterOff(); }
-        sSLWasOnMe = NO; sInTick = NO; return;
+        if (sSLProfLastOn) { sSLProfLastOn = NO; SLProfOnMasterOff();
+                             sSLRestoreUntil = [NSProcessInfo processInfo].systemUptime + 8.0; }
+        // 关掉之后也不能就此撒手：界面上还写着预设的名字 / 简介、头像还是预设那张，
+        // 换号后作品还停在上一个伪装对象上。这两件事必须在关掉的路径上也跑。
+        SL_TICK_STEP(offrestore, SLProfRestoreRealOnMe());
+        SL_TICK_STEP(offworks,   SLProfKickRefreshIfStale());
+        sSLWasOnMe = NO; sInTick = NO;
+        return;
     }
     sSLProfLastOn = YES;
 
@@ -3495,18 +3844,10 @@ static void SLProfTick(void) {
 
     sSLTickCount++;
 
-    // 每一步单独兜异常：万一抖音某个版本在某个环节抛异常，
-    // 顶多是这一项不生效，不能把整个 App 带走。
-#define SL_TICK_STEP(NAME, CODE)                                          \
-    @try { CODE; }                                                        \
-    @catch (NSException *e) {                                             \
-        static BOOL sOnce_##NAME = NO;                                     \
-        if (!sOnce_##NAME) { sOnce_##NAME = YES;                           \
-            SLLog(@"PROF| 巡检「%s」出异常：%@", #NAME, e.reason ?: @"?"); } \
-    }
-
+    if (!sSLProfSafeMode) SL_TICK_STEP(statfix, SLProfFixStatLabels());
     SL_TICK_STEP(cover,   SLProfCoverPrefetch(); SLProfForceCover());
     if (!sSLProfSafeMode) SL_TICK_STEP(works, SLProfWorksWatch());
+    if (!sSLProfSafeMode) SL_TICK_STEP(refresh, SLProfKickRefreshIfStale());
     if (sSLTickCount % 4 == 0) SL_TICK_STEP(avatar, SLProfPaintAvatar());
 #undef SL_TICK_STEP
 
@@ -3728,10 +4069,11 @@ void SLProfileStart(void) {
         for (size_t i = 0; i < sizeof(kAcctClasses) / sizeof(kAcctClasses[0]); i++) {
             Class c = objc_getClass(kAcctClasses[i]);
             if (!c) continue;
-            SLProfHookAcctNameGetters(c);
+            SLProfHookAcctFields(c);
             hit++;
         }
-        SLLog(@"PROF| 账号面板：白名单 %d 个类，共挂 %d 个名字 getter（不再全库扫描）", hit, sAcctNickN);
+        SLLog(@"PROF| 账号面板：白名单 %d 个类，共挂 %d 个字段 getter（名字 / 头像 / 数字，不再全库扫描）",
+              hit, sAcctHookN);
     }
 
     // 别人主页：挂 viewDidAppear:，把「伪装主页」胶囊挂上去
