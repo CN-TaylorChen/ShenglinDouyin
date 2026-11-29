@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.9.18"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.9.19"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -633,13 +633,14 @@ static NSString *SLSnapText(NSDictionary *s, NSString *k) {
 
 // 把一份快照整套写进**当前账号**的预设。
 //
-// 规则（0.9.18 定稿）：**手填的数字永远不动，复制来的数字跟着新目标走**。
+// 规则（0.9.19 定稿）：**套用别人主页的优先级最高**，设置页手填只是兜底。
 //
 // v0.9.14 之前是每进一次对方主页就把预设整体重写一遍，用户手填的获赞
 // （4070361）会被冲成对方的实时值（817736）—— 「点赞数有的时候会失效」。
-// v0.9.14 改成「同一个人只补空值」，但换人还是整体重写：手填的 1344000
-// 套一个 409 万的号就变成 4099524 —— 「有的号复制来的点赞数不对」。
-// 现在给数字记了来源（SLProf.auto.<uid>）：手填过就不覆盖，空的/复制来的才跟随。
+// v0.9.18 又反过来改成「手填优先」，结果老数据全被当成手填 —— 用户日志里
+// 一串 `SNAP| 保留手填的 SLProf.like（4354258）`：套谁的主页数字都不动，
+// 「点赞 / 关注 / 粉丝全是固定的」。用户明确要求：**伪装主页 > 设置里的自定义**。
+// 现在只要这次真的抓到非 0 值就写进去，抓不到（0 / 空）才保留原来的。
 static void SLApplySnap(NSDictionary *s) {
     NSString *newWant = SLSnapText(s, @"uid");
     BOOL same = newWant.length && sSLWorkWant.length && [newWant isEqualToString:sSLWorkWant];
@@ -652,23 +653,25 @@ static void SLApplySnap(NSDictionary *s) {
     // 数字字段专用：抓到的 0 一律不写。写进去就变成「预设 0」，
     // 页面上既不是对方的值也不是自己的值，看起来就是「伪装不了获赞」。
     //
-    // 0.9.18：再加一条「手填优先」。只要这个数字是设置页填的（不是复制来的），
-    // 套谁的主页都不动它 —— 用户把获赞填成 1344000，套一个 409 万的号，
-    // 原来会直接变成 4099524，看起来就是「复制来的点赞数不对」。
+    // 0.9.19：**套用的优先级高于设置页手填**（用户明确要求）。
+    // 0.9.18 那条「手填优先」把老数据全当成手填，日志里只剩
+    // `SNAP| 保留手填的 SLProf.like（4354258）` —— 数字永远不动。
+    // 现在只有「这次真的抓到非 0 值」才写；抓不到（0 / 空）才保留原来的。
     void (^putNum)(NSString *, NSString *) = ^(NSString *v, NSString *k) {
         long long n = 0;
         if (!SLProfNumberFromValue(v, &n) || n <= 0) return;
         NSString *had = SLProfStr(k);
-        if (had.length && !SLProfIsAuto(k)) {
-            static int sKeepN = 0;
-            if (sKeepN < 6) {
-                sKeepN++;
-                SLLog(@"SNAP| 保留手填的 %@（%@），不跟新目标变", k, had);
+        BOOL wasAuto = SLProfIsAuto(k);
+        if (had.length && ![had isEqualToString:v]) {
+            static int sOverN = 0;
+            if (sOverN < 6) {
+                sOverN++;
+                SLLog(@"SNAP| 套用覆盖 %@（%@ → %@）%@", k, had, v,
+                      wasAuto ? @"" : @"· 原来是手填，按新目标走");
             }
-            return;
         }
         SLProfSetStr(v, k);
-        SLProfSetAuto(k, YES);      // 这个数是从对方抄来的，下次换目标可以覆盖
+        SLProfSetAuto(k, YES);      // 记成「复制来的」，方便诊断
     };
     put(SLSnapText(s, @"nickname"),  SLProfKeyNickname);
     put(SLSnapText(s, @"uniqueID"),  SLProfKeyUID);
@@ -3035,6 +3038,7 @@ static NSString *SLProfPanelCellUID(UIView *v) {
 // 让图片库按 URL 去下载。所以只截 getter 在面板里永远看不到效果（用户：「只有名字被伪装」）。
 // 这里按「cell 上的 uid → 预设头像 URL」直接把图贴上去；图片有内存缓存，第二次开面板是瞬间的。
 static char kSLPanelAvatarKey = 0;
+static char kSLPanelAvatarImgKey = 0;    // 已经贴上去的那张图（校验用）
 static char kSLPanelNumKey = 0;
 
 // cell 上那个「号」的对象。SLProfPanelCellUID 只拿 uid，这里要拿 model 本身：
@@ -3282,8 +3286,20 @@ static void SLProfPanelPaintAvatar(UIView *cell, NSString *uid) {
         return;
     }
 
+    // 0.9.19：光比 URL 不够 —— cell 复用 / 重新布局时抖音会把自己那张图设回来，
+    // 而 associated 还记着「贴过了」，于是到此为止、再也不贴，看起来就是「头像有时候消失」。
+    // 现在还要核对当前真正显示的是不是我们那张图。
     NSString *done = objc_getAssociatedObject(best, &kSLPanelAvatarKey);
-    if ([done isEqualToString:url]) return;          // 这张已经是预设图了
+    UIImage *painted = objc_getAssociatedObject(best, &kSLPanelAvatarImgKey);
+    if ([done isEqualToString:url] && [painted isKindOfClass:[UIImage class]]) {
+        BOOL stillMine = NO;
+        if ([best isKindOfClass:[UIImageView class]]) {
+            stillMine = ([(UIImageView *)best image] == painted);
+        } else {
+            stillMine = (best.layer.contents == (__bridge id)painted.CGImage);
+        }
+        if (stillMine) return;                       // 这张确实还是预设图，不用再贴
+    }
     objc_setAssociatedObject(best, &kSLPanelAvatarKey, url, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
     __weak UIView *wiv = best;
@@ -3303,6 +3319,8 @@ static void SLProfPanelPaintAvatar(UIView *cell, NSString *uid) {
             iv.layer.contentsGravity = kCAGravityResizeAspectFill;
             iv.layer.masksToBounds = YES;
         }
+        // 记下「这张图是我们贴的」，下一轮拿它和当前显示的内容比对
+        objc_setAssociatedObject(iv, &kSLPanelAvatarImgKey, img, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     });
     static int sAvN = 0;
     if (sAvN < 4) { sAvN++; SLLog(@"PANEL| 账号面板里的号（%@）头像按 URL 贴好了", uid); }
@@ -3564,6 +3582,45 @@ static void SLProfPanelFixPanelView(UIView *root, NSDictionary *map, int *labels
         if (line.length && ![line isEqualToString:tx]) {
             lb.text = line;
             (*matched)++;
+        }
+    }
+
+    // ②b 「41.1w」和「粉丝」被拆成两个 label 的版本：按几何位置配对，再按后缀换数字。
+    // 上面那条 hasSuffix 只认「一个 label 里带后缀」，面板改版后就一个都命中不了，
+    // 用户看到的就是「粉丝数根本不准」。
+    {
+        NSCharacterSet *numSet = [NSCharacterSet characterSetWithCharactersInString:
+                                  @"0123456789.万亿wW"];
+        for (NSArray *pair in texts) {
+            UILabel *lb = pair[0];
+            NSString *suf = lb.text.length ? lb.text : lb.attributedText.string;
+            if (![suf isEqualToString:@"粉丝"] && ![suf isEqualToString:@"获赞"] &&
+                ![suf isEqualToString:@"关注"] && ![suf isEqualToString:@"作品"]) continue;
+            NSString *u = SLProfPanelAnchorUID(lb);
+            if (!u.length) continue;
+            CGRect sr = [lb convertRect:lb.bounds toView:root];
+            UILabel *bestNum = nil;
+            NSString *bestTx = nil;
+            CGFloat bestD = 1e9;
+            for (NSArray *p2 in texts) {
+                UILabel *n2 = p2[0];
+                if (n2 == lb) continue;
+                NSString *t2 = n2.text.length ? n2.text : n2.attributedText.string;
+                if (!t2.length) continue;
+                if ([[t2 stringByTrimmingCharactersInSet:numSet] length]) continue;   // 必须整段是数字
+                NSString *u2 = SLProfPanelAnchorUID(n2);
+                if (u2.length && ![u isEqualToString:u2]) continue;
+                CGRect nr = [n2 convertRect:n2.bounds toView:root];
+                if (!CGRectIntersectsRect(CGRectInset(nr, 0, -6), sr)) continue;      // 要同一行
+                CGFloat d = CGRectGetMaxX(nr) - CGRectGetMinX(sr);
+                if (d < 0) d = -d;
+                if (d < bestD) { bestD = d; bestNum = n2; bestTx = t2; }
+            }
+            if (!bestNum || !bestTx.length) continue;
+            NSString *line = SLProfPanelCountLine([bestTx stringByAppendingString:suf], u);
+            if (!line.length) continue;
+            NSString *num = [line substringToIndex:line.length - suf.length];
+            if (num.length && ![num isEqualToString:bestTx]) { bestNum.text = num; (*matched)++; }
         }
     }
 
