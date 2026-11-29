@@ -964,6 +964,8 @@ static BOOL SLProfGate(void) {
 // 统计组件 / 模型字段用的松门：只要「我页出现过、还没离开」就算开着。
 // 严格门要每次现算页面，页面切换那 0.15 秒缓存里会返回 0，
 // 而获赞那种一屏只渲染一次的字段一旦赶上就永远是真实值 —— 这就是「获赞经常失效」。
+static BOOL SLProfInAccountPanel(void);              // 定义在「字符串字段」段，松门要用
+
 static BOOL SLProfGateLoose(void) {
     if ([NSThread isMainThread]) SLProfPageKind();   // 顺带把账号认出来
     if (!SLProfileEnabled()) return NO;
