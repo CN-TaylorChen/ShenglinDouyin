@@ -2557,7 +2557,6 @@ static void SLProfHookAcctNameGetters(Class cls) {
 // 现在把所有可见窗口都扫一遍；真名从「落盘的每个号的真名」里取，不再只认识当前这个号。
 
 static NSMutableArray *sSLPanelTexts = nil;   // 诊断用：本轮扫到的标签文本
-static int sSLPanelDumpN = 0;
 
 static void SLProfPanelMapAdd(NSMutableDictionary *map, NSString *real, NSString *fake) {
     if (!real.length || !fake.length || real.length > 30) return;
