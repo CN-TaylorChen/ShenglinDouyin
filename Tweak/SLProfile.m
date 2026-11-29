@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.9.17"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.9.18"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -219,6 +219,39 @@ static void SLProfSetStr(NSString *value, NSString *key) {
     else [d removeObjectForKey:k];
     if (sSLCurAcct.length) [d removeObjectForKey:key];   // 分账号后老的全局键作废，免得串号
     [d synchronize];
+}
+
+// 0.9.18：这个数字是谁写的 —— 设置页手填的，还是「套用别人主页」复制来的。
+//
+// 以前的规则是「换一个人就整体重写」，于是：你在设置页把获赞填成 1344000，
+// 又去套了一个人的主页，预设就被冲成对方的 4099524 —— 用户看到的
+// 「有的号复制来的点赞数不对」「点赞数完全乱了」有一半是这条。
+// 现在给数字记来源：手填过的永远不覆盖；空的、或者上一轮本来就是复制来的，才跟随新目标。
+static NSString *SLProfAutoKey(void) {
+    if (!sSLCurAcct.length) return nil;
+    return [NSString stringWithFormat:@"SLProf.auto.%@", sSLCurAcct];
+}
+
+static NSMutableSet *SLProfAutoSet(void) {
+    NSString *k = SLProfAutoKey();
+    if (!k) return [NSMutableSet set];
+    id a = [[NSUserDefaults standardUserDefaults] arrayForKey:k];
+    return [a isKindOfClass:[NSArray class]] ? [NSMutableSet setWithArray:a] : [NSMutableSet set];
+}
+
+static void SLProfSetAuto(NSString *key, BOOL on) {
+    NSString *k = SLProfAutoKey();
+    if (!k.length || !key.length) return;
+    NSMutableSet *s = SLProfAutoSet();
+    if (on) [s addObject:key]; else [s removeObject:key];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setObject:[s allObjects] forKey:k];
+    [d synchronize];
+}
+
+static BOOL SLProfIsAuto(NSString *key) {
+    if (!key.length) return NO;
+    return [SLProfAutoSet() containsObject:key];
 }
 
 // 按**指定账号**读预设，不切换「当前账号」。
@@ -600,26 +633,42 @@ static NSString *SLSnapText(NSDictionary *s, NSString *k) {
 
 // 把一份快照整套写进**当前账号**的预设。
 //
-// v0.9.14：同一个人的主页反复打开时，只补空值，**不覆盖**已经填好的东西。
-// 之前每进一次对方主页就把预设整体重写一遍（抓的是对方那一刻的实时值），
-// 用户手填的获赞数（4070361）会被冲成对方的实时值（817736），
-// 这就是「点赞数有的时候会失效 / 数字自己变来变去」。
-// 换成另一个人（want 变了）时才整体重写 —— 那本来就是要伪装成新的人。
+// 规则（0.9.18 定稿）：**手填的数字永远不动，复制来的数字跟着新目标走**。
+//
+// v0.9.14 之前是每进一次对方主页就把预设整体重写一遍，用户手填的获赞
+// （4070361）会被冲成对方的实时值（817736）—— 「点赞数有的时候会失效」。
+// v0.9.14 改成「同一个人只补空值」，但换人还是整体重写：手填的 1344000
+// 套一个 409 万的号就变成 4099524 —— 「有的号复制来的点赞数不对」。
+// 现在给数字记了来源（SLProf.auto.<uid>）：手填过就不覆盖，空的/复制来的才跟随。
 static void SLApplySnap(NSDictionary *s) {
     NSString *newWant = SLSnapText(s, @"uid");
     BOOL same = newWant.length && sSLWorkWant.length && [newWant isEqualToString:sSLWorkWant];
 
+    // 文字字段（昵称/抖音号/简介）跟着新目标走；数字单独按来源判（见 putNum）
     void (^put)(NSString *, NSString *) = ^(NSString *v, NSString *k) {
         if (!v.length || !k.length) return;
-        if (same && SLProfStr(k).length) return;     // 同一个人：手填的优先
         SLProfSetStr(v, k);
     };
     // 数字字段专用：抓到的 0 一律不写。写进去就变成「预设 0」，
     // 页面上既不是对方的值也不是自己的值，看起来就是「伪装不了获赞」。
+    //
+    // 0.9.18：再加一条「手填优先」。只要这个数字是设置页填的（不是复制来的），
+    // 套谁的主页都不动它 —— 用户把获赞填成 1344000，套一个 409 万的号，
+    // 原来会直接变成 4099524，看起来就是「复制来的点赞数不对」。
     void (^putNum)(NSString *, NSString *) = ^(NSString *v, NSString *k) {
         long long n = 0;
         if (!SLProfNumberFromValue(v, &n) || n <= 0) return;
-        put(v, k);
+        NSString *had = SLProfStr(k);
+        if (had.length && !SLProfIsAuto(k)) {
+            static int sKeepN = 0;
+            if (sKeepN < 6) {
+                sKeepN++;
+                SLLog(@"SNAP| 保留手填的 %@（%@），不跟新目标变", k, had);
+            }
+            return;
+        }
+        SLProfSetStr(v, k);
+        SLProfSetAuto(k, YES);      // 这个数是从对方抄来的，下次换目标可以覆盖
     };
     put(SLSnapText(s, @"nickname"),  SLProfKeyNickname);
     put(SLSnapText(s, @"uniqueID"),  SLProfKeyUID);
@@ -647,7 +696,7 @@ static void SLApplySnap(NSDictionary *s) {
 
     sSLWorksGen++;
     SLLog(@"SNAP| 套用 %@ 的整套资料（账号 %@）%@", SLSnapText(s, @"nickname") ?: @"?",
-          sSLCurAcct ?: @"?", same ? @"· 同一个人，数字保留手填值" : @"");
+          sSLCurAcct ?: @"?", same ? @"· 同一个人" : @"");
     if (SLProfGate()) SLProfForceCover();               // 若此刻正停在「我」页，立刻换背景
     SLProfCoverPrefetch();                              // 顺手把原图存到本机（封面的 URL 会过期）
 }
@@ -1261,6 +1310,30 @@ static void SLProfStatRemember(NSString *tag, id v) {
                           @"ts": @([NSProcessInfo processInfo].systemUptime) };
 }
 
+// 0.9.18：巡检兜底改成「只换我们自己上一轮写进去的那串字」。
+//
+// 原来拿「真实值的文本」去整页匹配（"40" / "419" / "2" 这种），
+// 页面上到处是这种短数字，一撞上就把粉丝数写到获赞上 ——
+// 用户说的「几百万的赞只有几千」「把粉丝数套到获赞上」就是这一步干的。
+// 现在只记我们自己写过的伪装文本：切了号 / 改了预设，标签还留着旧伪装值，
+// 就把旧的换成新的。别人的真值一个字都不碰。
+static NSMutableDictionary *sSLStatWritten = nil;    // tag -> @[ 旧的伪装文本 … ]
+
+static void SLProfStatNoteWritten(NSString *tag, NSString *text) {
+    if (!tag.length || !text.length || !sSLCurAcct.length) return;
+    if (text.length < 2) return;
+    if (!sSLStatWritten) sSLStatWritten = [NSMutableDictionary dictionary];
+    if (sSLStatWritten.count > 20) [sSLStatWritten removeAllObjects];
+    NSMutableArray *a = sSLStatWritten[tag];
+    if (![a isKindOfClass:[NSMutableArray class]]) {
+        a = [NSMutableArray array];
+        sSLStatWritten[tag] = a;
+    }
+    if ([a containsObject:text]) return;
+    [a addObject:text];
+    while (a.count > 3) [a removeObjectAtIndex:0];
+}
+
 #define SL_PROF_COUNT_HOOK(NAME, KEY, TAG, FIELD)                          \
     static id (*o_##NAME)(id, SEL, id);                                    \
     static id h_##NAME(id self, SEL _cmd, id item) {                       \
@@ -1278,7 +1351,9 @@ static void SLProfStatRemember(NSString *tag, id v) {
             SLLog(@"PROF| 替换 %@：%@ → %lld", TAG,                        \
                   SLProfCountText(v) ?: @"?", n); }                        \
         id r = v ? SLProfCountReplace(v, n) : nil;                         \
-        return r ?: v;                                                     \
+        id out = r ?: v;                                                   \
+        SLProfStatNoteWritten(TAG, SLProfCountText(out));                   \
+        return out;                                                        \
     }
 
 SL_PROF_COUNT_HOOK(praiseText, SLProfKeyLike,      @"praise",   @"like")
@@ -1325,6 +1400,7 @@ static void SLProfHookOneObjVoid(Class cls, NSString *selName, IMP imp, IMP *slo
             id r = SLProfCountReplace(v, n);                                \
             if (r) nv = r;                                                  \
         }                                                                   \
+        SLProfStatNoteWritten(TAG, SLProfCountText(nv));                    \
         if (o_##NAME) o_##NAME(self, _cmd, nv);                             \
     }
 
@@ -2576,35 +2652,32 @@ static BOOL SLProfInStatContainer(UIView *v, UIView *root) {
 }
 
 static void SLProfFixStatLabels(void) {
-    if (!sSLStatReal.count) return;
+    if (!sSLStatWritten.count) return;
     if (!SLProfileEnabled() || !sSLCurAcct.length) return;
-    if (SLProfPageKind() != 1) return;
-    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (SLProfPageKind() != 1 && !sSLProfOnMePage) return;
 
-    NSArray *pairs = @[@[@"praise", SLProfKeyLike], @[@"fans", SLProfKeyFollower],
-                       @[@"follow", SLProfKeyFollowing], @[@"friend", SLProfKeyFriend]];
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    // tag → 预设键。praise / stat.praise 是同一件事的两条链路，都要收
+    NSArray *pairs = @[@[@"praise", SLProfKeyLike], @[@"stat.praise", SLProfKeyLike],
+                       @[@"fans", SLProfKeyFollower], @[@"stat.fans", SLProfKeyFollower],
+                       @[@"follow", SLProfKeyFollowing], @[@"stat.follow", SLProfKeyFollowing],
+                       @[@"friend", SLProfKeyFriend], @[@"stat.friend", SLProfKeyFriend]];
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];   // 旧伪装文本 → 现在该显示的
     NSMutableSet *dupe = [NSMutableSet set];
-    NSMutableArray *used = [NSMutableArray array];
     for (NSArray *p in pairs) {
-        NSDictionary *rec = sSLStatReal[p[0]];
-        if (![rec isKindOfClass:[NSDictionary class]]) continue;
-        if (![rec[@"uid"] isKindOfClass:[NSString class]] ||
-            ![rec[@"uid"] isEqualToString:sSLCurAcct]) continue;      // 换号了，上一号的记录作废
-        NSTimeInterval ts = [rec[@"ts"] doubleValue];
-        if (ts <= 0 || now - ts > 5.0) { [used addObject:p[0]]; continue; }
+        NSArray *olds = sSLStatWritten[p[0]];
+        if (![olds isKindOfClass:[NSArray class]] || !olds.count) continue;
         long long n = 0;
         if (!SLProfNumber(p[1], &n) || n <= 0) continue;
         NSString *fake = SLProfFormatCount(n);
-        NSString *real = rec[@"text"];
-        if (!fake.length || real.length < 3 || [fake isEqualToString:real]) continue;
-        // 0.9.17：两个字段的真实文本撞在一起时（关注和互关都可能是同一个数），
-        // 这张「真值 → 预设值」的表就分不清该给谁了，宁可这条不改。
-        if (map[real]) { [dupe addObject:real]; continue; }
-        map[real] = fake;
+        if (!fake.length) continue;
+        for (NSString *old in olds) {
+            if (![old isKindOfClass:[NSString class]] || !old.length) continue;
+            if ([old isEqualToString:fake]) continue;
+            if (map[old]) { [dupe addObject:old]; continue; }   // 两个字段写过同一个字，分不清
+            map[old] = fake;
+        }
     }
-    for (NSString *d in dupe) [map removeObjectForKey:d];
-    for (NSString *k in used) [sSLStatReal removeObjectForKey:k];     // 过期的先清掉
+    for (NSString *x in dupe) [map removeObjectForKey:x];
     if (!map.count) return;
 
     UIViewController *top = SLProfTopVC();
@@ -2615,10 +2688,7 @@ static void SLProfFixStatLabels(void) {
     while (stack.count && guard++ < 1500) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
-        // 0.9.17：只改 header 统计区里的 label。
-        // 原来是对整页所有 label 按文本匹配 —— 只要文本撞上就改，
-        // 作品数 / 关注数 / 互关数全被殃及。用户说的
-        // 「几百万的赞变成几千」「把粉丝数量套到获赞上」就是它干的。
+        // 只动 header 统计区里的 label，别的地方一个字都不碰
         if ([v isKindOfClass:[UILabel class]] && SLProfInStatContainer(v, top.view)) {
             UILabel *lb = (UILabel *)v;
             NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
@@ -2627,8 +2697,7 @@ static void SLProfFixStatLabels(void) {
         }
         [stack addObjectsFromArray:v.subviews];
     }
-    if (changed) SLLog(@"PROF| 把 %d 处画成真实值的数字换回预设值", changed);
-    [sSLStatReal removeAllObjects];       // 这一次已经处理过，别每拍重扫
+    if (changed) SLLog(@"PROF| 把 %d 处旧伪装数字换成当前预设值", changed);
 }
 
 #pragma mark - 账号切换面板里的昵称
@@ -3029,38 +3098,96 @@ static long long SLProfPanelRawNum(id model, NSString *selName) {
 
 // 面板上的粉丝 / 获赞：按「真值文本 → 预设文本」改 label。
 // 只认「文本正好等于真值」或「真值 + 粉丝/获赞…」，不会把别的字改掉。
+// 面板上这个号填的预设数字（0 = 没填）
+static long long SLProfPanelWantNum(NSString *key, NSString *uid) {
+    long long n = 0;
+    if (!SLProfNumberFromValue(SLProfStrForUID(key, uid), &n)) return 0;
+    return n > 0 ? n : 0;
+}
+
+// 按面板原来的写法排版：原来是 "15.9w" 就还写 w，原来是 "1.2万" 就还写 万
+static NSString *SLProfPanelFormatLike(NSString *token, long long n) {
+    if (n >= 100000000) return [NSString stringWithFormat:@"%.1f亿", n / 100000000.0];
+    if (n >= 10000) {
+        BOOL useW = ([token rangeOfString:@"w"].location != NSNotFound ||
+                     [token rangeOfString:@"W"].location != NSNotFound);
+        if (useW) return [NSString stringWithFormat:@"%.1fw", n / 10000.0];
+        return [NSString stringWithFormat:@"%.1f万", n / 10000.0];
+    }
+    return [NSString stringWithFormat:@"%lld", n];
+}
+
+// "4217 粉丝" / "15.9w 粉丝" / "1.3亿获赞" → 换成这个号的预设数字，后缀和空格原样保留。
+//
+// 面板那行数字是 cell 自己拼的文本（日志里的 "4217 粉丝"），光挂 model getter
+// 拦不住 —— 有的行走的根本不是我们挂了钩子的那个 model。但「粉丝 / 获赞 / 关注 / 作品」
+// 这几个字是稳的：认到后缀就知道该用哪一份预设，**不需要知道真值是多少**。
+static NSString *SLProfPanelCountLine(NSString *tx, NSString *uid) {
+    if (!tx.length || !uid.length) return nil;
+    static NSArray *sufs = nil;
+    if (!sufs) sufs = @[@"粉丝", @"获赞", @"关注", @"作品"];
+    for (NSString *suf in sufs) {
+        if (![tx hasSuffix:suf]) continue;
+        NSString *head = [tx substringToIndex:tx.length - suf.length];
+        NSString *trim = [head stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (!trim.length) continue;
+        // 前缀必须整段都是数字（允许 12.5 / 万 / 亿 / w），否则是别的文案，别动
+        NSCharacterSet *ok = [NSCharacterSet characterSetWithCharactersInString:@"0123456789.万亿wW"];
+        if ([[trim stringByTrimmingCharactersInSet:ok] length]) continue;
+        NSString *key = [suf isEqualToString:@"粉丝"] ? SLProfKeyFollower :
+                        [suf isEqualToString:@"获赞"] ? SLProfKeyLike :
+                        [suf isEqualToString:@"关注"] ? SLProfKeyFollowing : SLProfKeyAweme;
+        long long n = SLProfPanelWantNum(key, uid);
+        if (n <= 0) continue;
+        NSString *fake = SLProfPanelFormatLike(trim, n);
+        if (!fake.length || [fake isEqualToString:trim]) return nil;   // 已经是预设值
+        NSUInteger spaces = head.length - trim.length;                 // 原来的那个空格留着
+        NSMutableString *gap = [NSMutableString string];
+        for (NSUInteger i = 0; i < spaces; i++) [gap appendString:@" "];
+        return [NSString stringWithFormat:@"%@%@%@", fake, gap, suf];
+    }
+    return nil;
+}
+
+// 面板上的粉丝 / 获赞：两层替换
+//   ① 带后缀的（"4217 粉丝"）→ 按后缀直接换，最稳
+//   ② 纯数字的 → 用这个 cell 上那个 model 的真值文本反查（同一个 cell 里的数字都归这个号，
+//      所以这张表只在本 cell 内生效，不会串到别人身上）
 static void SLProfPanelFixNumbers(UIView *cell, NSString *uid) {
     if (!cell || !uid.length) return;
     id model = SLProfPanelCellModel(cell);
-    if (!model) return;
 
-    NSArray *specs = @[
-        @[SLProfKeyFollower,  @[@"followerCount", @"followerCountStr", @"fansCount",
-                                @"fansCountStr", @"followerCountString", @"fansCountString"]],
-        @[SLProfKeyLike,      @[@"favoritingCount", @"favoritingCountStr", @"totalFavorited",
-                                @"totalFavoriteCount", @"totalFavoriteStr",
-                                @"praiseCount", @"diggCount"]],
-        @[SLProfKeyAweme,     @[@"awemeCount", @"awemeCountStr"]],
-        @[SLProfKeyFollowing, @[@"followingCount", @"followingCountStr"]],
-    ];
-
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];   // 真值文本 → 预设文本
-    for (NSArray *sp in specs) {
-        NSString *key = sp[0];
-        long long fake = 0;
-        if (!SLProfNumberFromValue(SLProfStrForUID(key, uid), &fake) || fake <= 0) continue;
-        NSString *fakeText = SLProfFormatCount(fake);
-        NSArray *getters = sp[1];
-        for (NSString *g in getters) {
-            long long real = SLProfPanelRawNum(model, g);
-            if (real <= 0) continue;
-            NSString *realText = SLProfFormatCount(real);
-            if (!realText.length || [realText isEqualToString:fakeText]) continue;
-            map[realText] = fakeText;
-            map[[NSString stringWithFormat:@"%lld", real]] = fakeText;
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    if (model) {
+        NSArray *specs = @[
+            @[SLProfKeyFollower,  @[@"followerCount", @"followerCountStr", @"fansCount",
+                                    @"fansCountStr", @"followerCountString", @"fansCountString"]],
+            @[SLProfKeyLike,      @[@"favoritingCount", @"favoritingCountStr", @"totalFavorited",
+                                    @"totalFavoriteCount", @"totalFavoriteStr",
+                                    @"praiseCount", @"diggCount"]],
+            @[SLProfKeyAweme,     @[@"awemeCount", @"awemeCountStr"]],
+            @[SLProfKeyFollowing, @[@"followingCount", @"followingCountStr"]],
+        ];
+        NSMutableArray *cands = [NSMutableArray array];      // @[ 真值文本, 预设文本 ]
+        for (NSArray *sp in specs) {
+            long long fake = SLProfPanelWantNum(sp[0], uid);
+            if (fake <= 0) continue;
+            NSString *fakeText = SLProfFormatCount(fake);
+            for (NSString *g in sp[1]) {
+                long long real = SLProfPanelRawNum(model, g);
+                if (real <= 0) continue;
+                NSString *realText = SLProfFormatCount(real);
+                if (!realText.length || [realText isEqualToString:fakeText]) continue;
+                [cands addObject:@[realText, fakeText]];
+                NSString *plain = [NSString stringWithFormat:@"%lld", real];
+                if (![plain isEqualToString:realText]) [cands addObject:@[plain, fakeText]];
+            }
         }
+        NSMutableSet *dupe = [NSMutableSet set];
+        for (NSArray *c in cands) if (map[c[0]]) [dupe addObject:c[0]];
+        for (NSArray *c in cands) map[c[0]] = c[1];
+        for (NSString *d in dupe) [map removeObjectForKey:d];
     }
-    if (!map.count) return;
 
     int changed = 0;
     NSMutableArray *stack = [NSMutableArray arrayWithObject:cell];
@@ -3071,15 +3198,19 @@ static void SLProfPanelFixNumbers(UIView *cell, NSString *uid) {
         if ([v isKindOfClass:[UILabel class]]) {
             UILabel *lb = (UILabel *)v;
             NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
-            NSString *w = tx.length ? map[tx] : nil;
-            if (!w.length && tx.length) {
-                for (NSString *suf in @[@"粉丝", @"获赞", @"关注", @"作品"]) {
-                    if (![tx hasSuffix:suf]) continue;
-                    NSString *head = [tx substringToIndex:tx.length - suf.length];
-                    if (map[head]) { w = [map[head] stringByAppendingString:suf]; break; }
+            if (tx.length) {
+                NSString *line = SLProfPanelCountLine(tx, uid);
+                if (line.length && ![line isEqualToString:tx]) { lb.text = line; changed++; tx = line; }
+                NSString *w = map.count ? map[tx] : nil;
+                if (!w.length && tx.length) {
+                    for (NSString *suf in @[@"粉丝", @"获赞", @"关注", @"作品"]) {
+                        if (![tx hasSuffix:suf]) continue;
+                        NSString *head = [tx substringToIndex:tx.length - suf.length];
+                        if (map[head]) { w = [map[head] stringByAppendingString:suf]; break; }
+                    }
                 }
+                if (w.length && ![tx isEqualToString:w]) { lb.text = w; changed++; }
             }
-            if (w.length && ![tx isEqualToString:w]) { lb.text = w; changed++; }
         }
         [stack addObjectsFromArray:v.subviews];
     }
@@ -3092,6 +3223,17 @@ static void SLProfPanelFixNumbers(UIView *cell, NSString *uid) {
         }
     }
 }
+
+// 面板旁边露着「我」页：它的 header cell 也会被扫到（日志里的 AWEProfileHeader*Cell）。
+// 在那种 cell 上用「cell 上的 uid + 真值文本」改字，就会把粉丝数写到获赞上 —— 一律不碰。
+static BOOL SLProfPanelIsMyPageCell(UIView *v) {
+    NSString *cn = NSStringFromClass([v class]);
+    if (!cn.length) return NO;
+    return [cn containsString:@"AWEProfileHeader"] || [cn containsString:@"AWEUserProfile"] ||
+           [cn containsString:@"AWEProfileTab"] || [cn containsString:@"AWEProfileBanner"];
+}
+
+static int sSLPanelCellDumpN = 0;
 
 static BOOL SLProfPanelSquareish(UIView *v, UIView *cell, CGFloat *outW) {
     // 0.9.17：面板头像不一定是 UIImageView —— 39.9.0 有的版本直接往 layer.contents
@@ -3237,11 +3379,38 @@ static void SLProfFixPanelTree(UIView *root, NSDictionary *map, int *labels, int
         }
 
         NSString *cn = NSStringFromClass([v class]);
-        if ([cn containsString:@"Cell"] && ![cn containsString:@"CollectionView"]) {
+        if ([cn containsString:@"Cell"] && ![cn containsString:@"CollectionView"] &&
+            !SLProfPanelIsMyPageCell(v)) {
             NSString *uid = SLProfPanelCellUID(v);
             if (uid.length && cells.count < 40) [cells addObject:@[v, uid]];
         }
         [stack addObjectsFromArray:v.subviews];
+    }
+
+    // 只打一次：账号行到底是什么类、里面摆了哪些字。
+    // 下次「数字没变 / 头像没换」时，这一行就能看出是哪种 model、有没有「粉丝」后缀。
+    if (isPanelWin && cells.count && sSLPanelCellDumpN < 1) {
+        sSLPanelCellDumpN++;
+        NSMutableString *d = [NSMutableString string];
+        for (NSArray *pair in cells) {
+            if (d.length > 700) break;
+            UIView *c = pair[0];
+            [d appendFormat:@"[%@ uid=%@ 文本", NSStringFromClass([c class]), pair[1]];
+            NSMutableArray *q2 = [NSMutableArray arrayWithObject:c];
+            int g2 = 0, shown = 0;
+            while (q2.count && g2++ < 150 && shown < 5) {
+                UIView *x = q2.firstObject;
+                [q2 removeObjectAtIndex:0];
+                if ([x isKindOfClass:[UILabel class]]) {
+                    UILabel *lb = (UILabel *)x;
+                    NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+                    if (tx.length) { shown++; [d appendFormat:@"|%@", tx]; }
+                }
+                [q2 addObjectsFromArray:x.subviews];
+            }
+            [d appendString:@"] "];
+        }
+        if (d.length) SLLog(@"PANEL| 账号行 %@", d);
     }
 
     // 头像留到最后贴。
@@ -3282,6 +3451,130 @@ static void SLProfPanelWalkWindows(NSDictionary *map, int *labels, int *matched)
     }
 }
 
+// ---------------------------------------------------------------------------
+// 面板的另一条路：在「面板自己那棵树」上按行处理。
+//
+// 39.9.0 的面板里，数字和头像都不从我们挂了钩子的 model 取。
+// 日志里那两个 AWEProfileHeader*Cell 其实是背后「我」页的 header ——
+// 面板自己的行没有 "Cell" 类名，所以「按 cell 找 uid」这条路一直空转，
+// 用户看到的就是「账号管理只有名字生效」。
+//
+// 但每一行必然写着这个号的名字（真名，或者我们已经换过的伪装名）。
+// 那就反过来认人：这一行里认得出是谁，再改这一行的头像和数字。
+static NSString *SLProfPanelUIDForNameText(NSString *tx) {
+    if (!tx.length || tx.length > 40) return nil;
+    static NSTimeInterval sUntil = 0;
+    static NSMutableDictionary *sIdx = nil;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (!sIdx || now > sUntil) {
+        sUntil = now + 3.0;
+        sIdx = [NSMutableDictionary dictionary];
+        NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+        NSString *nickPfx = [SLProfKeyNickname stringByAppendingString:@"."];
+        NSString *realPfx = [SLProfKeyRealNick stringByAppendingString:@"."];
+        for (NSString *k in [d dictionaryRepresentation]) {
+            if (![k isKindOfClass:[NSString class]]) continue;
+            BOOL isNick = [k hasPrefix:nickPfx];
+            BOOL isReal = !isNick && [k hasPrefix:realPfx];
+            if (!isNick && !isReal) continue;
+            NSString *uid = [k substringFromIndex:(isNick ? nickPfx.length : realPfx.length)];
+            id v = [d objectForKey:k];
+            if (!uid.length || ![v isKindOfClass:[NSString class]] || ![(NSString *)v length]) continue;
+            if (isNick || !sIdx[v]) sIdx[v] = uid;      // 伪装名优先
+        }
+    }
+    NSString *u = sIdx[tx];
+    return [u isKindOfClass:[NSString class]] ? u : nil;
+}
+
+// 从某个视图往上找 5 层：哪一层的子树里**只**写着某一个号的名字，这一层就是那一行。
+// 一层里出现两个号的名字就说明已经爬到列表外面了，立刻停手（宁可不改，也别改错）。
+static NSString *SLProfPanelAnchorUID(UIView *v) {
+    UIView *p = v;
+    for (int depth = 0; p && depth < 5; depth++, p = p.superview) {
+        NSMutableArray *q = [NSMutableArray arrayWithObject:p];
+        NSMutableSet *uids = [NSMutableSet set];
+        int guard = 0, seen = 0;
+        while (q.count && guard++ < 220 && seen < 44) {
+            UIView *x = q.lastObject;
+            [q removeLastObject];
+            if ([x isKindOfClass:[UILabel class]]) {
+                UILabel *lb = (UILabel *)x;
+                NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+                if (tx.length) {
+                    seen++;
+                    NSString *u = SLProfPanelUIDForNameText(tx);
+                    if (u.length) [uids addObject:u];
+                }
+            }
+            [q addObjectsFromArray:x.subviews];
+        }
+        if (uids.count == 1) return [uids anyObject];
+        if (uids.count > 1) return nil;
+    }
+    return nil;
+}
+
+// 面板这一棵树：改名 → 数字 → 头像
+static void SLProfPanelFixPanelView(UIView *root, NSDictionary *map, int *labels, int *matched) {
+    if (!root) return;
+    NSMutableArray *texts = [NSMutableArray array];     // @[ label, 文本 ]
+    NSMutableArray *squares = [NSMutableArray array];   // 方块图（头像候选）
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:root];
+    int guard = 0;
+    while (stack.count && guard++ < 2500) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if ([v isKindOfClass:[UILabel class]]) {
+            (*labels)++;
+            UILabel *lb = (UILabel *)v;
+            NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+            if (tx.length) [texts addObject:@[v, tx]];
+        }
+        if ([v isKindOfClass:[UIImageView class]] || v.layer.contents) {
+            CGRect r = v.frame;
+            CGFloat dw = r.size.width - r.size.height;
+            if (dw < 0) dw = -dw;
+            if (r.size.width >= 20 && r.size.width <= 120 &&
+                r.size.height >= 20 && r.size.height <= 120 && dw <= 10)
+                [squares addObject:v];
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+
+    // ① 改名：只认「真名 → 预设名」这张表，和以前一样
+    for (NSArray *pair in texts) {
+        UILabel *lb = pair[0];
+        NSString *tx = pair[1];
+        NSString *w = tx.length ? map[tx] : nil;
+        if (!w.length || [tx isEqualToString:w]) continue;
+        lb.text = w;
+        (*matched)++;
+        if (*matched <= 6) SLLog(@"PANEL| 账号面板「%@」→「%@」", tx, w);
+    }
+
+    // ② 数字：认后缀（"4217 粉丝" / "15.9w 粉丝"），按这一行是谁取预设
+    for (NSArray *pair in texts) {
+        UILabel *lb = pair[0];
+        NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+        if (!tx.length) continue;
+        NSString *u = SLProfPanelAnchorUID(lb);
+        if (!u.length) continue;
+        NSString *line = SLProfPanelCountLine(tx, u);
+        if (line.length && ![line isEqualToString:tx]) {
+            lb.text = line;
+            (*matched)++;
+        }
+    }
+
+    // ③ 头像：这一行的方块图贴成这个号的预设头像
+    for (UIView *iv in squares) {
+        NSString *u = SLProfPanelAnchorUID(iv);
+        if (!u.length) continue;
+        SLProfPanelPaintAvatar(iv, u);
+    }
+}
+
 // 只在这个页面干活，别的页面一拍都不多花
 static void SLProfFixAccountPanelIfVisible(void) {
     if (![NSThread isMainThread]) return;
@@ -3300,6 +3593,24 @@ static void SLProfFixAccountPanelIfVisible(void) {
 
     int labels = 0, matched = 0;
     SLProfPanelWalkWindows(map, &labels, &matched);
+
+    // 面板自己那棵树：按行认人，补上头像和粉丝/获赞
+    UIViewController *pv = SLProfTopVC();
+    if (!pv || !SLProfVCIsPanel(pv, 0)) {
+        pv = nil;
+        for (UIScene *sce in [[UIApplication sharedApplication].connectedScenes copy]) {
+            if (![sce isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in [((UIWindowScene *)sce).windows copy]) {
+                if (w.isHidden || !w.rootViewController.isViewLoaded) continue;
+                if (SLProfVCIsPanel(w.rootViewController, 0)) { pv = w.rootViewController; break; }
+            }
+            if (pv) break;
+        }
+    }
+    if (pv && pv.isViewLoaded && pv.view) {
+        @try { SLProfPanelFixPanelView(pv.view, map, &labels, &matched); }
+        @catch (__unused NSException *e) {}
+    }
 
     // 只打一次：把面板 cell 里到底摆了些什么打出来，头像贴不上时一眼能看出是哪种视图。
     static BOOL sDumped = NO;
@@ -4771,8 +5082,9 @@ void SLProfileStart(void) {
         text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (text.length > 120) text = [text substringToIndex:120];
         SLProfSetStr(text, key);
+        SLProfSetAuto(key, NO);        // 手填了：以后套用别人主页不许再冲掉它
         [self.tableView reloadData];
-        SLLog(@"PROF| 设置 %@ = %@", title, text.length ? text : @"(空)");
+        SLLog(@"PROF| 设置 %@ = %@（记为手填，套资料不再覆盖）", title, text.length ? text : @"(空)");
     }]];
     [self presentViewController:ac animated:YES completion:nil];
 }
