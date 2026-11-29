@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.9.12"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.9.14"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -125,6 +125,7 @@
 #define SLProfKeyFriend    @"SLProf.friend"     // 互关
 #define SLProfKeyPlay      @"SLProf.play"       // 主页作品播放量（和作品数分开，别混用）
 #define SLProfKeyPlayRate  @"SLProf.playrate"   // 封面播放量倍率（点赞 × 这个数），空=20
+#define SLProfKeyRealNick  @"SLProf.realnick"   // 这个账号的**真名**（账号面板改名要用）
 #define SLProfKeyCover     @"SLProf.coverURL"   // 主页背景图（封面）URL
 #define SLProfKeyCoverLight @"SLProf.coverLight" // 封面浅色蒙层色（抖音自己算的，原样回传）
 #define SLProfKeyCoverDark @"SLProf.coverDark"   // 封面深色蒙层色
@@ -143,6 +144,7 @@ static int  sSLProfMissLogged = 0;  // 门未开的诊断日志，最多打几�
 static id SLProfCallObj(id obj, NSString *selName);   // 定义在「页面判定」段，快照要用
 static BOOL SLProfGate(void);                         // 定义在「页面判定」段，套用快照时要用
 static void SLProfSpoofPlayInList(id ds);             // 定义在「封面播放量」段，列表回来时补挂
+static BOOL SLProfPlaySpoofOn(void);                  // 同上，作品列表 getter 里要用
 static id SLProfFilterPostsFor(id ds, id mgr);        // 定义在「作品」段，剔掉切号残留
 static void SLProfForceCover(void);                   // 定义在「封面」段，套用后用
 static NSString *sSLWorkWant = nil;                   // 要模拟谁（每个账号各自一份，落盘）
@@ -152,6 +154,8 @@ static NSString *sSLCurAcct = nil;                    // 当前生效的账号 u
 static NSMutableDictionary *sSLCoverObjs = nil;       // uid -> 对方真实 coverList（模型对象）
 static NSMutableDictionary *sSLFakeUsers = nil;       // uid -> 对方真实 AWEUserModel（头像用）
 static void SLProfResetPainted(void);                 // 还原被我们直接改过图的视图
+static void SLProfRememberRealNick(NSString *uid, NSString *name);   // 记下某个号的真实昵称（落盘）
+static void SLProfOnMasterOff(void);                  // 总开关关掉后清场（贴图 / 作品源 / 巡检状态）
 static void SLApplySnapExtras(NSDictionary *snap);    // 定义在「认证 / 学校」段，套用快照时要用
 static NSString *SLExtraStr(NSString *field);         // 同上，认证 / 学校要用
 static void SLProfCoverPrefetch(void);                // 定义在「封面」段，套用后先把原图存一份
@@ -218,23 +222,34 @@ static NSString *SLProfStrForUID(NSString *key, NSString *uid) {
     return v.length ? v : nil;
 }
 
-static BOOL SLProfBool(NSString *key, BOOL def) {
+// v0.9.14：总开关 / 模拟作品改成**全局**的，不再按账号分家。
+// 用户的原话是「关了伪装，换个号还是伪装着」—— 因为开关是按账号存的，
+// 这个号关了，另一个号名下自己也是开的，一切过去就又开始伪装。
+// 老数据还在 SLProf.enabled.<uid> 里，第一次读的时候顺手迁到全局键上。
+static BOOL SLProfBoolGlobal(NSString *key, BOOL def) {
+    if (!key.length) return def;
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    id v = nil;
-    if (sSLCurAcct.length) v = [d objectForKey:SLProfScopedKey(key)];
-    if (!v) v = [d objectForKey:key];
-    return v ? [v boolValue] : def;
+    id v = [d objectForKey:key];
+    if (v) return [v boolValue];
+    NSString *prefix = [key stringByAppendingString:@"."];
+    NSDictionary *all = [d dictionaryRepresentation];
+    for (NSString *k in all) {
+        if (![k isKindOfClass:[NSString class]] || ![k hasPrefix:prefix]) continue;
+        if (k.length <= prefix.length) continue;
+        if ([all[k] boolValue]) { [d setObject:@(YES) forKey:key]; return YES; }
+    }
+    return def;
 }
 
-static void SLProfSetBool(BOOL on, NSString *key) {
+static void SLProfSetBoolGlobal(BOOL on, NSString *key) {
+    if (!key.length) return;
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
-    [d setObject:@(on) forKey:SLProfScopedKey(key)];
-    if (sSLCurAcct.length) [d removeObjectForKey:key];
+    [d setObject:@(on) forKey:key];
     [d synchronize];
 }
 
 BOOL SLProfileEnabled(void) {
-    return SLProfBool(SLProfKeyEnabled, NO);
+    return SLProfBoolGlobal(SLProfKeyEnabled, NO);
 }
 
 NSInteger SLProfileFilledCount(void) {
@@ -536,31 +551,49 @@ static NSString *SLSnapText(NSDictionary *s, NSString *k) {
     return str.length ? str : nil;
 }
 
-// 把一份快照整套写进**当前账号**的预设（只写抓到了的字段，缺的不去动原有值）
+// 把一份快照整套写进**当前账号**的预设。
+//
+// v0.9.14：同一个人的主页反复打开时，只补空值，**不覆盖**已经填好的东西。
+// 之前每进一次对方主页就把预设整体重写一遍（抓的是对方那一刻的实时值），
+// 用户手填的获赞数（4070361）会被冲成对方的实时值（817736），
+// 这就是「点赞数有的时候会失效 / 数字自己变来变去」。
+// 换成另一个人（want 变了）时才整体重写 —— 那本来就是要伪装成新的人。
 static void SLApplySnap(NSDictionary *s) {
-    SLProfSetStr(SLSnapText(s, @"nickname"),  SLProfKeyNickname);
-    SLProfSetStr(SLSnapText(s, @"uniqueID"),  SLProfKeyUID);
-    SLProfSetStr(SLSnapText(s, @"signature"), SLProfKeySignature);
-    SLProfSetStr(SLSnapText(s, @"aweme"),     SLProfKeyAweme);
-    SLProfSetStr(SLSnapText(s, @"following"), SLProfKeyFollowing);
-    SLProfSetStr(SLSnapText(s, @"follower"),  SLProfKeyFollower);
-    SLProfSetStr(SLSnapText(s, @"like"),      SLProfKeyLike);
-    SLProfSetStr(SLSnapText(s, @"friend"),    SLProfKeyFriend);
-    SLProfSetStr(SLSnapText(s, @"play"),      SLProfKeyPlay);
-    SLProfSetStr(SLSnapText(s, @"cover"),     SLProfKeyCover);
+    NSString *newWant = SLSnapText(s, @"uid");
+    BOOL same = newWant.length && sSLWorkWant.length && [newWant isEqualToString:sSLWorkWant];
+
+    void (^put)(NSString *, NSString *) = ^(NSString *v, NSString *k) {
+        if (!v.length || !k.length) return;
+        if (same && SLProfStr(k).length) return;     // 同一个人：手填的优先
+        SLProfSetStr(v, k);
+    };
+    put(SLSnapText(s, @"nickname"),  SLProfKeyNickname);
+    put(SLSnapText(s, @"uniqueID"),  SLProfKeyUID);
+    put(SLSnapText(s, @"signature"), SLProfKeySignature);
+    put(SLSnapText(s, @"aweme"),     SLProfKeyAweme);
+    put(SLSnapText(s, @"following"), SLProfKeyFollowing);
+    put(SLSnapText(s, @"follower"),  SLProfKeyFollower);
+    put(SLSnapText(s, @"like"),      SLProfKeyLike);
+    put(SLSnapText(s, @"friend"),    SLProfKeyFriend);
+    put(SLSnapText(s, @"play"),      SLProfKeyPlay);
+
+    // 封面 / 头像 / sec 每次都刷新：这些是对方的实时资源，URL 会过期，留着旧的反而贴不上图
+    SLProfSetStr(SLSnapText(s, @"cover"),      SLProfKeyCover);
     SLProfSetStr(SLSnapText(s, @"coverLight"), SLProfKeyCoverLight);
-    SLProfSetStr(SLSnapText(s, @"coverDark"), SLProfKeyCoverDark);
-    SLProfSetStr(SLSnapText(s, @"avatar"),    SLProfKeyAvatar);
-    SLProfSetStr(SLSnapText(s, @"sec"),       SLProfKeySec);      // 联网拉作品要用
-    SLApplySnapExtras(s);                                       // 认证 / 学校
+    SLProfSetStr(SLSnapText(s, @"coverDark"),  SLProfKeyCoverDark);
+    SLProfSetStr(SLSnapText(s, @"avatar"),     SLProfKeyAvatar);
+    SLProfSetStr(SLSnapText(s, @"sec"),        SLProfKeySec);      // 联网拉作品要用
+
+    SLApplySnapExtras(s);                                       // 认证 / 学校（只补空）
     NSString *uid = SLSnapText(s, @"uid");
     if (uid.length) SLProfSetStr(uid, SLProfKeyWant);   // 作品/封面/头像都照这个人的来
     sSLWorkWant = uid;
 
-    SLProfSetBool(YES, SLProfKeyEnabled);
+    SLProfSetBoolGlobal(YES, SLProfKeyEnabled);
 
     sSLWorksGen++;
-    SLLog(@"SNAP| 套用 %@ 的整套资料（账号 %@）", SLSnapText(s, @"nickname") ?: @"?", sSLCurAcct ?: @"?");
+    SLLog(@"SNAP| 套用 %@ 的整套资料（账号 %@）%@", SLSnapText(s, @"nickname") ?: @"?",
+          sSLCurAcct ?: @"?", same ? @"· 同一个人，数字保留手填值" : @"");
     if (SLProfGate()) SLProfForceCover();               // 若此刻正停在「我」页，立刻换背景
     SLProfCoverPrefetch();                              // 顺手把原图存到本机（封面的 URL 会过期）
 }
@@ -1000,6 +1033,18 @@ static id SLProfAltAccountStr(id model, NSString *key, id orig) {
     return v.length ? v : orig;
 }
 
+// 记下某个账号的真名。面板改名表就是靠它：预设里只有「要伪装成谁」，
+// 自己这个号原本叫什么，只有登录着的时候能读到，读到就落盘。
+static void SLProfRememberRealNick(NSString *uid, NSString *name) {
+    if (!uid.length || !name.length || name.length > 40) return;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSString *k = [NSString stringWithFormat:@"%@.%@", SLProfKeyRealNick, uid];
+    NSString *old = [d stringForKey:k];
+    if ([old isEqualToString:name]) return;
+    [d setObject:name forKey:k];
+    [d synchronize];
+}
+
 #define SL_PROF_STR_HOOK(NAME, KEY, TAG, FIELD)                           \
     static id (*o_##NAME)(id, SEL);                                       \
     static id h_##NAME(id self, SEL _cmd) {                               \
@@ -1010,8 +1055,12 @@ static id SLProfAltAccountStr(id model, NSString *key, id orig) {
         if (!SLProfIsMe(self)) return SLProfAltAccountStr(self, KEY, v);  \
         /* 面板里当前号也写着真名：把它记下来（这是唯一能拿到真名的地方， */     \
         /* 因为门一开返回值就被换成了预设名）。 */                              \
-        if ([v isKindOfClass:[NSString class]] && [(NSString *)v length] && \
-            [FIELD isEqualToString:@"nickname"]) sSLMyRealNick = [(NSString *)v copy]; \
+        if ([FIELD isEqualToString:@"nickname"] && [v isKindOfClass:[NSString class]] && \
+            [(NSString *)v length]) {                                          \
+            sSLMyRealNick = [(NSString *)v copy];                              \
+            SLProfRememberRealNick(sSLProfMyUID, (NSString *)v);               \
+            SLProfRememberRealNick(SLProfModelUID(self), (NSString *)v);       \
+        }                                                                      \
         NSString *f = SLProfStr(KEY);                                     \
         if (!f.length) return v;                                          \
         if (sSLProfHits < 12) { sSLProfHits++;                            \
@@ -1733,7 +1782,7 @@ static void SLProfForceCover(void) {
 // 现在三层：请求参数换 id（主路）→ dataSource 兜底（万一某版本不读 getter）→ 页面重建。
 
 static BOOL SLProfWorksEnabled(void) {
-    return SLProfBool(SLProfKeyWorks, YES);      // 默认开
+    return SLProfBoolGlobal(SLProfKeyWorks, YES);      // 默认开，全局（不按账号分家）
 }
 
 static NSMutableDictionary *sSLWorkSrc = nil;    // uid -> dataSource（内存兜底，可选）
@@ -1986,6 +2035,8 @@ static id h_postsParams(id self, SEL _cmd) {
 // 结论：这个 getter 不再改任何东西，一律原样返回。
 // 作品靠 h_postsParams 换 id 让服务器直接返回对方那份（条数由服务器给，天然一致）；
 // 私密作品只在界面上藏，绝不动 dataSource。
+static char kSLSpoofCountKey;      // 上一次补过播放量的条数（只在条数变了才重跑）
+
 static id h_postsDS(id self, SEL _cmd) {
     id orig = o_postsDS ? o_postsDS(self, _cmd) : nil;
     // 只留一行诊断：确认这个 manager 认的是谁
@@ -1993,6 +2044,20 @@ static id h_postsDS(id self, SEL _cmd) {
         sSLPostsMgrLog++;
         SLLog(@"WORKS| dataSource 原样返回 %lu 条（不在这里换列表）",
               (unsigned long)([orig isKindOfClass:[NSArray class]] ? [(NSArray *)orig count] : 0));
+    }
+    // v0.9.14：翻页是往**同一份数组里 append**，不会再走 setDataSource:，
+    // 所以第二页之后的作品一直没被写过播放量 —— 用户看到的「只有前九个有数，后面全是 0」。
+    // 在这里按「条数变了」补一遍，代价只发生在真正翻页的那一下。
+    if ([orig isKindOfClass:[NSArray class]] && [(NSArray *)orig count]) {
+        NSUInteger cnt = [(NSArray *)orig count];
+        id prev = objc_getAssociatedObject(self, &kSLSpoofCountKey);
+        if (!prev || [prev unsignedIntegerValue] != cnt) {
+            objc_setAssociatedObject(self, &kSLSpoofCountKey, @(cnt),
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (SLProfPlaySpoofOn()) {
+                @try { SLProfSpoofPlayInList(orig); } @catch (__unused NSException *e) {}
+            }
+        }
     }
     return orig;
 }
@@ -2324,7 +2389,8 @@ static void SLProfSpoofPlayInList(id ds) {
     if (![ds isKindOfClass:[NSArray class]]) return;
     NSArray *arr = (NSArray *)ds;
     if (!arr.count) return;
-    NSUInteger n = MIN(arr.count, (NSUInteger)60);
+    // 0.9.14：上限从 60 放到 300 —— 翻到第二页以后的作品也要写，不能只照顾首屏
+    NSUInteger n = MIN(arr.count, (NSUInteger)300);
     for (NSUInteger i = 0; i < n; i++) {
         id item = arr[i];
         id stats = SLProfCallObj(item, @"statistics");
@@ -2399,6 +2465,7 @@ static void SLProfRememberRealName(NSString *uid, NSString *name) {
     if (!sSLPanelReal) sSLPanelReal = [NSMutableDictionary dictionary];
     if (sSLPanelReal.count > 40) [sSLPanelReal removeAllObjects];
     sSLPanelReal[uid] = name;
+    SLProfRememberRealNick(uid, name);        // 顺手落盘，下次开局也能用
 }
 
 static id SLProfAcctNickOrigIMP(id self, SEL _cmd) {
@@ -2482,85 +2549,210 @@ static void SLProfHookAcctNameGetters(Class cls) {
     if (added) SLLog(@"PROF| 账号面板：%@ 挂了 %d 个名字 getter", NSStringFromClass(cls), added);
 }
 
-// getter 之外再兜一层。面板的 cell 常见三种躲法：
-//   1) cell 自己缓存了文本，根本不调 model 的 getter；
-//   2) model 不是我们挂钩的那些类；
-//   3) 文本是「昵称 + 后缀」或者被截断了。
-// 这里不再要求「label 文本 == model.nickname」（那个前提在真机上就不成立），
-// 改成「label 文本正好是某个号的真名 → 换成那个号的预设名」。
-// 真名从三个地方凑：面板上抓到的、快照库里点开过的、手里留着的对方 model。
-static void SLProfFixPanelTree(UIView *root) {
-    if (!root) return;
+// getter 之外再兜两层。
+//
+// 0.9.13 建好了「真名 → 预设名」的表，日志里也确实打出来了，可界面一个字没变。
+// 原因很简单：39.9.0 的切换面板把内容放在**另一个 window** 里（半屏浮层自己的窗口），
+// 我们只扫了 top.view，所以一个标签都没碰到。
+// 现在把所有可见窗口都扫一遍；真名从「落盘的每个号的真名」里取，不再只认识当前这个号。
 
-    NSMutableDictionary *map = [NSMutableDictionary dictionary];   // 真名 -> 预设名
+static NSMutableArray *sSLPanelTexts = nil;   // 诊断用：本轮扫到的标签文本
+static int sSLPanelDumpN = 0;
 
-    // ① 快照库（点开过的人）
+static void SLProfPanelMapAdd(NSMutableDictionary *map, NSString *real, NSString *fake) {
+    if (!real.length || !fake.length || real.length > 30) return;
+    if ([real isEqualToString:fake]) return;
+    map[real] = fake;
+}
+
+// 真名 → 预设名
+static NSDictionary *SLProfPanelNameMap(void) {
+    static NSDictionary *sCached = nil;
+    static NSTimeInterval sUntil = 0;
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    if (sCached && now < sUntil) return sCached;
+    sUntil = now + 3.0;
+    NSMutableDictionary *map = [NSMutableDictionary dictionary];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+
+    // ① 落盘的真名（每个号登录时都记过一次，最全）
+    NSString *prefix = [SLProfKeyRealNick stringByAppendingString:@"."];
+    for (NSString *k in [d dictionaryRepresentation]) {
+        if (![k isKindOfClass:[NSString class]] || ![k hasPrefix:prefix]) continue;
+        if (k.length <= prefix.length) continue;
+        NSString *uid = [k substringFromIndex:prefix.length];
+        id r = [d objectForKey:k];
+        if (![r isKindOfClass:[NSString class]]) continue;
+        SLProfPanelMapAdd(map, r, SLProfStrForUID(SLProfKeyNickname, uid));
+    }
+    // ② 快照库（点开过的人）
     NSDictionary *store = SLCapStore();
     for (NSString *u in store) {
-        id d = store[u];
-        if (![d isKindOfClass:[NSDictionary class]]) continue;
-        id nv = d[@"nickname"];
-        if (![nv isKindOfClass:[NSString class]] || ![nv length]) continue;
-        NSString *w = SLProfStrForUID(SLProfKeyNickname, u);
-        if (w.length && ![(NSString *)nv isEqualToString:w]) map[(NSString *)nv] = w;
+        id dd = store[u];
+        if (![dd isKindOfClass:[NSDictionary class]]) continue;
+        id nv = dd[@"nickname"];
+        if (![nv isKindOfClass:[NSString class]]) continue;
+        SLProfPanelMapAdd(map, nv, SLProfStrForUID(SLProfKeyNickname, u));
     }
-    // ② 手里留着的对方真实 model
+    // ③ 手里留着的对方真实 model
     for (NSString *u in [sSLFakeUsers allKeys]) {
         id nv = SLProfCallObj(sSLFakeUsers[u], @"nickname");
-        if (![nv isKindOfClass:[NSString class]] || ![nv length]) continue;
-        NSString *w = SLProfStrForUID(SLProfKeyNickname, u);
-        if (w.length && ![(NSString *)nv isEqualToString:w]) map[(NSString *)nv] = w;
+        if (![nv isKindOfClass:[NSString class]]) continue;
+        SLProfPanelMapAdd(map, nv, SLProfStrForUID(SLProfKeyNickname, u));
     }
-    // ③ 面板上刚抓到的真名（最准，最后写覆盖前面）
+    // ④ 面板上刚抓到的真名（最准，最后写覆盖前面）
     for (NSString *u in [sSLPanelReal allKeys]) {
-        NSString *r = sSLPanelReal[u];
-        NSString *w = SLProfStrForUID(SLProfKeyNickname, u);
-        if (w.length && r.length && ![r isEqualToString:w]) map[r] = w;
+        SLProfPanelMapAdd(map, sSLPanelReal[u], SLProfStrForUID(SLProfKeyNickname, u));
     }
-    // ④ 当前登录号：门一开它的 nickname 就是预设名了，真名只能来自 h_nickname 记下的那份
-    {
-        NSString *w = SLProfStr(SLProfKeyNickname);
-        if (sSLMyRealNick.length && w.length &&
-            ![sSLMyRealNick isEqualToString:w]) map[sSLMyRealNick] = w;
-    }
+    // ⑤ 当前登录号
+    SLProfPanelMapAdd(map, sSLMyRealNick, SLProfStr(SLProfKeyNickname));
 
     if (sSLPanelDumpN < 2) {
         sSLPanelDumpN++;
         SLLog(@"PANEL| 改名表 %lu 条：%@", (unsigned long)map.count,
               map.count ? [[map allKeys] componentsJoinedByString:@" / "] : @"（空）");
     }
-    if (!map.count) return;
+    sCached = [map copy];
+    return sCached;
+}
 
+// 这个名字能不能当成「昵称标签」来改：排除计数（1.2万）、纯数字、
+// 以及面板上的操作字（切换 / 当前 / 管理…）
+static BOOL SLProfPanelNameish(NSString *t) {
+    if (!t.length || t.length > 20) return NO;
+    if ([t containsString:@"万"] || [t containsString:@"亿"]) return NO;
+    if ([t containsString:@"抖音号"]) return NO;
+    NSArray *bad = @[@"切换", @"当前", @"管理", @"添加", @"退出", @"登录", @"取消", @"确定", @"更多", @"设置"];
+    for (NSString *b in bad) if ([t containsString:b]) return NO;
+    NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789.,"];
+    NSCharacterSet *other = [digits invertedSet];
+    if ([t rangeOfCharacterFromSet:other].location == NSNotFound) return NO;   // 纯数字
+    return YES;
+}
+
+// 往上找 cell，再从 cell 上读出这个号是谁。认不出就返回 nil（那就只靠改名表）。
+static NSString *SLProfPanelCellUID(UIView *v) {
+    for (UIView *p = v; p; p = p.superview) {
+        NSString *cn = NSStringFromClass([p class]);
+        if (![cn containsString:@"Cell"]) continue;
+        for (NSString *k in @[@"viewModel", @"model", @"accountModel", @"account",
+                              @"userModel", @"item", @"data", @"info"]) {
+            @try {
+                id m = [p valueForKey:k];
+                if (!m || [m isKindOfClass:[NSString class]]) continue;
+                NSString *u = SLProfModelUID(m);
+                if (u.length) return u;
+            } @catch (__unused NSException *e) {}
+        }
+        unsigned int n = 0;
+        Ivar *ivs = class_copyIvarList([p class], &n);
+        NSString *hit = nil;
+        for (unsigned int i = 0; ivs && i < n; i++) {
+            const char *tn = ivar_getTypeEncoding(ivs[i]);
+            if (!tn || tn[0] != '@') continue;
+            @try {
+                id o = object_getIvar(p, ivs[i]);
+                NSString *u = SLProfModelUID(o);
+                if (u.length) { hit = u; break; }
+            } @catch (__unused NSException *e) {}
+        }
+        if (ivs) free(ivs);
+        if (hit.length) return hit;
+        return nil;
+    }
+    return nil;
+}
+
+// 扫一棵树：先把「文本正好等于某个真名」的换掉；换不到的再按 cell 上的 uid 补一刀。
+static void SLProfFixPanelTree(UIView *root, NSDictionary *map, int *labels, int *matched) {
+    if (!root) return;
     NSMutableArray *stack = [NSMutableArray arrayWithObject:root];
-    int guard = 0, changed = 0;
-    while (stack.count && guard++ < 900) {
+    NSMutableArray *leftover = [NSMutableArray array];    // 没对上的 UILabel
+    int guard = 0;
+    while (stack.count && guard++ < 2000) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
+
         if ([v isKindOfClass:[UILabel class]]) {
+            (*labels)++;
             UILabel *lb = (UILabel *)v;
-            NSString *tx = lb.text;
-            if (tx.length) {
-                NSString *w = map[tx];
-                if (!w.length) {
-                    // 「昵称 + 小后缀」/ 被截断：只换前缀，后缀原样留着
-                    for (NSString *r in map) {
-                        if (tx.length > r.length && tx.length <= r.length + 6 &&
-                            [tx hasPrefix:r]) {
-                            w = [map[r] stringByAppendingString:[tx substringFromIndex:r.length]];
-                            break;
-                        }
+            NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+            if (tx.length && sSLPanelTexts.count < 14) [sSLPanelTexts addObject:tx];
+            NSString *w = tx.length ? map[tx] : nil;
+            if (!w.length && tx.length) {
+                // 「昵称 + 小后缀」/ 被截断：只换前缀
+                for (NSString *r in map) {
+                    if (tx.length > r.length && tx.length <= r.length + 6 && [tx hasPrefix:r]) {
+                        w = [map[r] stringByAppendingString:[tx substringFromIndex:r.length]];
+                        break;
                     }
                 }
-                if (w.length && ![tx isEqualToString:w]) {
-                    lb.text = w;
-                    changed++;
-                    if (changed <= 8) SLLog(@"PANEL| 账号面板「%@」→「%@」", tx, w);
-                }
             }
+            if (w.length && ![tx isEqualToString:w]) {
+                lb.text = w;
+                (*matched)++;
+                if (*matched <= 6) SLLog(@"PANEL| 账号面板「%@」→「%@」", tx, w);
+            } else if (tx.length && !w.length) {
+                [leftover addObject:lb];
+            }
+        } else if ([v isKindOfClass:[UITextField class]]) {
+            (*labels)++;
+            UITextField *tf = (UITextField *)v;
+            NSString *w = tf.text.length ? map[tf.text] : nil;
+            if (w.length && ![tf.text isEqualToString:w]) { tf.text = w; (*matched)++; }
         }
         [stack addObjectsFromArray:v.subviews];
     }
-    if (changed) SLLog(@"PANEL| 本轮共改 %d 处", changed);
+
+    // 兜底：真名不知道的号。同一个 cell 里只挑一个「像昵称」的标签改，绝不整格乱写。
+    NSMutableDictionary *perCell = [NSMutableDictionary dictionary];
+    for (UILabel *lb in leftover) {
+        NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+        if (!SLProfPanelNameish(tx)) continue;
+        NSString *uid = SLProfPanelCellUID(lb);
+        if (!uid.length) continue;
+        NSString *preset = SLProfStrForUID(SLProfKeyNickname, uid);
+        if (!preset.length || [preset isEqualToString:tx]) continue;
+        NSValue *key = [NSValue valueWithNonretainedObject:lb.superview];
+        NSMutableArray *arr = perCell[key];
+        if (!arr) { arr = [NSMutableArray array]; perCell[key] = arr; }
+        [arr addObject:lb];
+    }
+    for (NSValue *k in perCell) {
+        NSArray *arr = perCell[k];
+        if (arr.count != 1) continue;                 // 一个格子里好几处像名字，宁可不猜
+        UILabel *lb = arr.firstObject;
+        NSString *tx = lb.text.length ? lb.text : lb.attributedText.string;
+        NSString *uid = SLProfPanelCellUID(lb);
+        NSString *preset = uid.length ? SLProfStrForUID(SLProfKeyNickname, uid) : nil;
+        if (!preset.length) continue;
+        lb.text = preset;
+        (*matched)++;
+        SLLog(@"PANEL| 按 cell 上的号（%@）把「%@」改成「%@」", uid, tx, preset);
+    }
+}
+
+// 面板有几个窗口都要扫
+static void SLProfPanelWalkWindows(NSDictionary *map, int *labels, int *matched) {
+    NSMutableArray *wins = [NSMutableArray array];
+    for (UIScene *sce in [[UIApplication sharedApplication].connectedScenes copy]) {
+        if (![sce isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in [((UIWindowScene *)sce).windows copy]) {
+            if (!w.isHidden) [wins addObject:w];
+        }
+    }
+    // 老接口再兜一遍（有些浮层窗口不在 scene.windows 里，或者挂在 application.windows 上）
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    for (UIWindow *w in [UIApplication sharedApplication].windows) {
+        if (w.isHidden || [wins containsObject:w]) continue;
+        [wins addObject:w];
+    }
+#pragma clang diagnostic pop
+    for (UIWindow *w in wins) {
+        @try { SLProfFixPanelTree(w, map, labels, matched); }
+        @catch (__unused NSException *e) {}
+    }
 }
 
 // 只在这个页面干活，别的页面一拍都不多花
@@ -2568,13 +2760,25 @@ static void SLProfFixAccountPanelIfVisible(void) {
     if (![NSThread isMainThread]) return;
     static NSTimeInterval sLast = 0;
     NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
-    if (now - sLast < 0.3) return;
+    if (now - sLast < 0.35) return;
     if (!SLProfInAccountPanel()) return;
-    UIViewController *top = SLProfTopVC();
-    while (top.presentedViewController) top = top.presentedViewController;
-    if (!top || !top.isViewLoaded) return;
     sLast = now;
-    @try { SLProfFixPanelTree(top.view); } @catch (__unused NSException *e) {}
+
+    NSDictionary *map = SLProfPanelNameMap();
+    if (!sSLPanelTexts) sSLPanelTexts = [NSMutableArray array];
+    [sSLPanelTexts removeAllObjects];
+
+    int labels = 0, matched = 0;
+    SLProfPanelWalkWindows(map, &labels, &matched);
+
+    if (matched) {
+        SLLog(@"PANEL| 本轮共改 %d 处（窗口内标签 %d 个 · 表 %lu 条）",
+              matched, labels, (unsigned long)map.count);
+    } else if (labels && sSLPanelDumpN < 3) {
+        sSLPanelDumpN++;
+        SLLog(@"PANEL| 没对上：标签 %d 个 · 表 %lu 条 · 内容 %@", labels, (unsigned long)map.count,
+              sSLPanelTexts.count ? [sSLPanelTexts componentsJoinedByString:@" | "] : @"（空）");
+    }
 }
 
 #pragma mark - 头像
@@ -3177,6 +3381,30 @@ static void h_profEnterPage(id self, SEL _cmd, BOOL animated) {
     }
 }
 
+// 总开关关掉那一刻的收尾。0.9.13 之前只是「不再替换」，界面和内存里还留着上一个人的东西：
+// 贴上去的头像和背景图、作品管理器的目标 id、巡检状态。
+// 用户的原话：「关闭伪装后，切换账号还有残留」。
+static void SLProfOnMasterOff(void) {
+    sSLWorkWant = nil;
+    sSLProfHits = 0;
+    sSLCoverWantURL = nil;
+    sSLCoverWantImg = nil;
+    sSLCoverAcctKey = nil;
+    sSLCoverAcctImg = nil;
+    sSLWorksGen++;
+    sSLWasOnMe = NO;
+    sSLOffTicks = 0;
+    sSLProfOnMePage = NO;
+    sSLProfGateUntil = 0;
+    sSLMyModel = nil;
+    if (sSLWorkSrc) [sSLWorkSrc removeAllObjects];
+    // 已经贴到视图上的图（头像 / 背景）恢复原样，别留残影。
+    // 延后一拍：关开关那一瞬间页面可能正在重建。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ SLProfResetPainted(); });
+    SLLog(@"PROF| 总开关已关：清掉贴图 / 作品源 / 巡检状态（所有账号一起生效）");
+}
+
 static void h_profLeavePage(id self, SEL _cmd, BOOL animated) {
     if (sSLProfOnMePage) SLLog(@"PROF| 离开本人主页，恢复原样");
     sSLProfOnMePage = NO;
@@ -3226,13 +3454,19 @@ static void SLProfCheckCrashMark(void) {
     }
 }
 
+static BOOL sSLProfLastOn = YES;      // 上一拍总开关的状态（用来抓「刚被关掉」那一下）
+
 static void SLProfTick(void) {
     if (![NSThread isMainThread]) return;
     static BOOL sInTick = NO;
     if (sInTick) return;              // 定时器在 CommonModes 里，滚动时会重入，必须挡一下
     sInTick = YES;
 
-    if (!SLProfileEnabled()) { sSLWasOnMe = NO; sInTick = NO; return; }
+    if (!SLProfileEnabled()) {
+        if (sSLProfLastOn) { sSLProfLastOn = NO; SLProfOnMasterOff(); }
+        sSLWasOnMe = NO; sInTick = NO; return;
+    }
+    sSLProfLastOn = YES;
 
     // 账号切换面板不在「我」页，得在下面的提前 return 之前处理
     SLProfFixAccountPanelIfVisible();
@@ -3620,8 +3854,8 @@ void SLProfileStart(void) {
 
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
     (void)tv;
-    if (s == 0) return sSLCurAcct.length ? [NSString stringWithFormat:@"账号 %@", sSLCurAcct] : nil;
-    if (s == 1) return @"资料";
+    if (s == 0) return @"总开关（所有账号一起生效）";
+    if (s == 1) return sSLCurAcct.length ? [NSString stringWithFormat:@"资料（账号 %@）", sSLCurAcct] : @"资料";
     return @"数字";
 }
 
@@ -3686,8 +3920,15 @@ void SLProfileStart(void) {
 
 - (void)sl_toggle:(UISwitch *)sw {
     switch (sw.tag) {
-        case 0: SLProfSetBool(sw.on, SLProfKeyEnabled);  SLLog(@"PROF| 总开关 = %d", sw.on); break;
-        case 1: SLProfSetBool(sw.on, SLProfKeyWorks);    SLLog(@"PROF| 模拟作品 = %d", sw.on); break;
+        case 0:
+            SLProfSetBoolGlobal(sw.on, SLProfKeyEnabled);
+            if (!sw.on) SLProfOnMasterOff();             // 关了就把贴图 / 作品源一起清掉
+            SLLog(@"PROF| 总开关 = %d（全局）", sw.on);
+            break;
+        case 1:
+            SLProfSetBoolGlobal(sw.on, SLProfKeyWorks);
+            SLLog(@"PROF| 模拟作品 = %d（全局）", sw.on);
+            break;
         default: break;
     }
 }
