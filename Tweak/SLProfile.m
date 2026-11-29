@@ -2791,8 +2791,8 @@ static void SLProfHookAcctFields(Class cls) {
         if (ret) free(ret);
 
         IMP newIMP = NULL;
+        int kind = SLProfAcctFieldKind(sn);      // 0 名字 / 1 头像 / 2~5 数字
         if (c == '@') {
-            int kind = SLProfAcctFieldKind(sn);
             if (kind < 0) continue;
             newIMP = (IMP)h_acctField;
         } else {
@@ -2800,7 +2800,6 @@ static void SLProfHookAcctFields(Class cls) {
             if (c == 'B' || c == 'c' || c == 'v' || c == '*') continue;
             if (strncmp(sn, "is", 2) == 0 || strncmp(sn, "has", 3) == 0 ||
                 strncmp(sn, "can", 3) == 0 || strncmp(sn, "should", 6) == 0) continue;
-            int kind = SLProfAcctFieldKind(sn);
             if (kind < 2) continue;
             if (c == 'q' || c == 'l')      newIMP = (IMP)h_acct_i64;
             else if (c == 'i')             newIMP = (IMP)h_acct_i32;
