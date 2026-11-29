@@ -3613,6 +3613,19 @@ static void SLProfCheckCrashMark(void) {
 //   · 走抖音自己的下拉刷新入口（refreshDataIsPullRefresh:），它内部就是完整的
 //     加载 → setDataSource: → adapter 更新，我们一步都不绕
 // 换号后「作品还是上一个号的，要下拉才刷新」就是靠这条修掉的。
+// 页面里那个网格（判断用户是不是正在自己下拉；正在拉就绝对不许再踢一次）
+static UICollectionView *SLProfFindGrid(UIView *root) {
+    NSMutableArray *q = [NSMutableArray arrayWithObject:root];
+    int guard = 0;
+    while (q.count && guard++ < 400) {
+        UIView *v = q.firstObject;
+        [q removeObjectAtIndex:0];
+        if ([v isKindOfClass:[UICollectionView class]]) return (UICollectionView *)v;
+        for (UIView *c in v.subviews) [q addObject:c];
+    }
+    return nil;
+}
+
 static NSTimeInterval sSLRefreshLastAt = 0;
 static NSTimeInterval sSLSeenOnMeAt = 0;      // 这一轮开始停在「我」页的时刻（2 秒后才允许动手）
 static int sSLRefreshKickedGen = -1;
@@ -3651,6 +3664,10 @@ static void SLProfKickRefreshIfStale(void) {
     }
     if (!stale) { sSLRefreshKickedGen = sSLWorksGen; return; }   // 已经对了，这一代不用再查
 
+    // 用户自己正在下拉 / 正在惯性滚动：这一拍让开，等他停手再说（撞上就是硬崩）
+    UICollectionView *grid = SLProfFindGrid(vc.view);
+    if (grid && (grid.isDragging || grid.isTracking || grid.isDecelerating)) return;
+
     SEL pull = NSSelectorFromString(@"refreshDataIsPullRefresh:completion:");
     SEL plain = NSSelectorFromString(@"refreshDataWithCompletion:");
     Method m = [vc respondsToSelector:pull] ? class_getInstanceMethod(object_getClass(vc), pull) : NULL;
@@ -3663,7 +3680,10 @@ static void SLProfKickRefreshIfStale(void) {
     SLProfStep(@"works.refresh");
     SLLog(@"WORKS| 列表还是别人的（该看到 %@），替用户拉一次（走抖音自己的下拉刷新入口）", expect);
     @try {
-        void (^done)(void) = ^{};
+        // 静态 block：放在堆上活一辈子。栈上的 block 被对方存起来、等我们返回之后再调用，
+        // 那就是一块野内存（信号级崩溃，连异常都抓不到）。
+        static void (^done)(void) = nil;
+        if (!done) done = [^{} copy];
         if (sel_isEqual(method_getName(m), pull)) {
             ((void (*)(id, SEL, BOOL, id))method_getImplementation(m))(vc, pull, YES, done);
         } else {
