@@ -3177,7 +3177,13 @@ static BOOL SLProfVCIsPanel(UIViewController *vc, int depth) {
     if (!vc || depth > 8) return NO;
     NSString *cn = NSStringFromClass([vc class]);
     if ([cn containsString:@"QuickSwitch"] || [cn containsString:@"MultiAccount"]) return YES;
-    for (UIViewController *c in vc.children) if (SLProfVCIsPanel(c, depth + 1)) return YES;
+    // 这个 SDK 的 UIViewController 没暴露 children 属性（真机没问题，编译不过），
+    // 走 KVC 读 childViewControllers，谁的 SDK 都不会报错。
+    NSArray *kids = nil;
+    @try { kids = [vc valueForKey:@"childViewControllers"]; } @catch (__unused NSException *e) {}
+    if ([kids isKindOfClass:[NSArray class]]) {
+        for (UIViewController *c in kids) if (SLProfVCIsPanel(c, depth + 1)) return YES;
+    }
     return SLProfVCIsPanel(vc.presentedViewController, depth + 1);
 }
 
@@ -3298,7 +3304,6 @@ static void SLProfFixAccountPanelIfVisible(void) {
     // 只打一次：把面板 cell 里到底摆了些什么打出来，头像贴不上时一眼能看出是哪种视图。
     static BOOL sDumped = NO;
     if (!sDumped && SLProfInAccountPanel()) {
-        sDumped = YES;
         NSMutableString *d = [NSMutableString string];
         int shown = 0;
         for (UIScene *sce in [[UIApplication sharedApplication].connectedScenes copy]) {
@@ -3331,7 +3336,7 @@ static void SLProfFixAccountPanelIfVisible(void) {
                 }
             }
         }
-        if (d.length) SLLog(@"PANEL| 结构 %@", d);
+        if (d.length) { sDumped = YES; SLLog(@"PANEL| 结构 %@", d); }
     }
 
     if (matched) {
