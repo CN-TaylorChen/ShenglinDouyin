@@ -26,6 +26,7 @@
 #import "AWECADownloadManager.h"
 #import "SLTTSComposeController.h"
 #import "SLWatchOnce.h"
+#import "SLBackupPanelController.h"
 #import "SLProfile.h"
 
 // v0.4.71：语速/音量改用右侧「数值 + 细轨滑块」，行高仍 44pt、跟开关同一列。
@@ -69,7 +70,7 @@ static UIImage *SLThinSliderThumb(void) {
 
 #define kSLEnabledKey @"SLEnhanceEnabled"
 // 与 control 的 Version 保持一致（0.5.0）。原来写死 1.0.0，设置页标题栏一直显示旧号。
-#define SLVersion @"0.9.19"
+#define SLVersion @"0.10.0"
 
 // v0.4.52：单元格玻璃色搬到 SLGlass（全站二级页共用同一个数），这里不再重复定义。
 
@@ -246,7 +247,7 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     // 音色与合成：评论开关 + 私聊开关 + 引擎 + 音色 + 情绪 + 语速 + 音量 + 音调 + 文本转语音 + 语音包
     if (section == 0) return 10;
     if (section == 1) return 1;   // 主页外观：主页伪装
-    if (section == 2) return 3;   // 其它：悬浮球图标 + API 凭证 + 运行日志
+    if (section == 2) return 4;   // 其它：悬浮球图标 + API 凭证 + 全量备份 + 运行日志
     return 0;
 }
 
@@ -423,6 +424,11 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
+        if (ip.row == 2) {
+            cell.textLabel.text = @"全量备份";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
         cell.textLabel.text = @"运行日志";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
@@ -481,6 +487,10 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
         if (ip.row == 1) {                                  // API 凭证
             AWECAAPISettingsController *vc = [[AWECAAPISettingsController alloc] init];
             [self.navigationController pushViewController:vc animated:YES];
+            return;
+        }
+        if (ip.row == 2) {                                  // 全量备份
+            [self.navigationController pushViewController:[[SLBackupPanelController alloc] init] animated:YES];
             return;
         }
         SLLogViewController *vc = [[SLLogViewController alloc] init];   // 运行日志

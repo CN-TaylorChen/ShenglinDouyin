@@ -645,26 +645,28 @@ static UIImage *SLPauseGlyph(void) {
 #pragma mark - 表格结构
 
 - (NSInteger)sl_folderSection {
-    return self.folderList.count ? 1 : -1;
+    // 第 0 段那个「启用语音包」开关删了，段落整体上移一格
+    return self.folderList.count ? 0 : -1;
 }
 
 - (NSInteger)sl_ungroupedSection {
     if (!self.ungrouped.count) return -1;
-    return self.folderList.count ? 2 : 1;
+    return self.folderList.count ? 1 : 0;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv {
     (void)tv;
     if (!self.isRoot) return 1;
-    return 1 + (self.folderList.count ? 1 : 0) + (self.ungrouped.count ? 1 : 0);
+    NSInteger n = (self.folderList.count ? 1 : 0) + (self.ungrouped.count ? 1 : 0);
+    return MAX((NSInteger)1, n);
 }
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
     (void)tv;
     if (!self.isRoot) return self.items.count;
-    if (section == 0) return 1;   // v0.4.40：原声行删了，只剩「启用语音包」
     if (section == [self sl_folderSection]) return self.folderList.count;
-    return self.ungrouped.count;
+    if (section == [self sl_ungroupedSection]) return self.ungrouped.count;
+    return 0;
 }
 
 - (NSString *)sl_headerTextForSection:(NSInteger)section {
@@ -699,25 +701,6 @@ static UIImage *SLPauseGlyph(void) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
-    if (self.isRoot && ip.section == 0) {
-        // v0.4.40：「原声」这一行删掉了 —— 原声就是「没装填」的默认状态，
-        // 不需要在这里选；撤销去点同一条语音包。
-        static NSString *sid = @"switch";
-        UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:sid];
-        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:sid];
-        cell.backgroundColor = SLPackGlassColor();
-        cell.textLabel.text = @"启用语音包";
-        cell.textLabel.textColor = [UIColor labelColor];
-        cell.imageView.image = nil;
-        cell.accessoryType = UITableViewCellAccessoryNone;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
-        sw.on = [SLVoicePack isEnabled];
-        [sw addTarget:self action:@selector(sl_switchChanged:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = sw;
-        return cell;
-    }
-
     if (self.isRoot && ip.section == [self sl_folderSection]) {
         static NSString *fid = @"folder";
         UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:fid];
@@ -783,19 +766,10 @@ static UIImage *SLPauseGlyph(void) {
     return nil;
 }
 
-- (void)sl_switchChanged:(UISwitch *)sw {
-    [SLVoicePack setEnabled:sw.on];
-    if (sw.on && ![SLVoicePack activePack]) {
-        [AWECAUtils showToast:@"还没选语音包，先点一条" duration:2.0];
-    }
-}
-
 #pragma mark - 选择 / 进入文件夹
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
-    if (self.isRoot && ip.section == 0) return;   // 只剩一个开关，点整行不做事情
-
     if (self.isRoot && ip.section == [self sl_folderSection]) {
         NSString *name = self.folderList[ip.row];
         [self sl_stopPreview];
@@ -832,8 +806,6 @@ static UIImage *SLPauseGlyph(void) {
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tv trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
-    if (self.isRoot && ip.section == 0) return nil;
-
     // 文件夹行：重命名 / 删除
     if (self.isRoot && ip.section == [self sl_folderSection]) {
         NSString *name = self.folderList[ip.row];

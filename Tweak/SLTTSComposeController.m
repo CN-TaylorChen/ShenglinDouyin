@@ -893,7 +893,8 @@ static NSArray<NSNumber *> *SLComposeWaveHeights(NSData *pcm, NSInteger bars) {
     self.resultPCM = nil;
     self.resultVoice = nil;
     self.resultEmotion = nil;
-    SLClearArmedAudio();
+    // 一次性合成语音：重新生成 = 这一发作废，记录连同文件一起销毁
+    SLDisarmArmedAudio();
     self.state = SLComposeStateEditing;
     [self sl_applyState];
     SLLog(@"TTS-PAGE regenerate: back to editing, text kept len=%lu",

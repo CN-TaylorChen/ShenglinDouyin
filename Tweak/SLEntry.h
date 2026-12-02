@@ -74,6 +74,11 @@ void SLSetFloatHidden(BOOL hidden);
 // 否则会出现「明明选了包，发出去却是刚才那段合成音」。实现放在 Tweak.x。
 void SLClearArmedAudio(void);
 
+// 装填 / 卸载的唯一入口（实现放在 Tweak.x，那里才知道替换槽怎么落）。
+// 环形扇的语音包球、语音包页、设置页都走这两个，别再各写一套「置 pending + 设路径」。
+void SLArmVoicePackAudio(NSDictionary *pack);
+void SLDisarmArmedAudio(void);
+
 // 设置页「生成语音」的装填桥接。实现在 Tweak.x（那里才有替换钩子的全局状态）。
 // 合成成功后只写槽位，不碰输入框 / 胶囊进度；录音时钩子自动替换成这条 AI 音频。
 // pcm16k 为兼容旧调用保留，抖音走文件级替换，用不上。

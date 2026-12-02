@@ -7,6 +7,7 @@
 #import "AWECAUtils.h"
 #import "AWECATOSUploader.h"
 #import "SLVoicePack.h"
+#import "SLTTSLast.h"
 #import "SLEntry.h"
 #import "SLLog.h"
 #import <UIKit/UIKit.h>
@@ -246,6 +247,8 @@ static void AWECAWalkHideStatusDots(UIView *v, BOOL hide) {
 - (void)consumeArmedLocalAudio {
     [[AWECAAudioReplacer shared] consumeReplacement];
     [SLVoicePack setOneShotPending:NO];
+    // 一次性合成语音：发出去即作废，环形扇里不能再把这条装回来
+    [SLTTSLast clear];
 }
 
 - (BOOL)shouldRunForCommentRecording {
