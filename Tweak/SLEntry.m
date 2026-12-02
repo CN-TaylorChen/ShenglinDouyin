@@ -2160,8 +2160,7 @@ static UIImage *SLTransparentImage(void) {
         }
         BOOL on = !SLProfileEnabled();
         SLProfileSetEnabled(on);
-        [AWECAUtils showToast:(on ? @"伪装主页已开 · 含模拟作品" : @"伪装主页已关 · 恢复真实主页")
-                     duration:1.6];
+        [AWECAUtils showToast:(on ? @"伪装主页已开" : @"伪装主页已关") duration:1.4];
         return;
     }
 

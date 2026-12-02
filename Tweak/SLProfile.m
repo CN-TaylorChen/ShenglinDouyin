@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.10.2"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.10.3"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -5069,9 +5069,6 @@ void SLProfileSetEnabled(BOOL on) {
         sw.on = SLProfileEnabled();
         [sw addTarget:self action:@selector(sl_toggle:) forControlEvents:UIControlEventValueChanged];
         cell.textLabel.text = @"启用";
-        cell.detailTextLabel.text = @"含模拟作品";
-        cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
-        cell.detailTextLabel.textColor = [UIColor tertiaryLabelColor];
         cell.accessoryView = sw;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
