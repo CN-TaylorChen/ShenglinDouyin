@@ -16,6 +16,10 @@ void SLProfileStart(void);
 /// 伪装总开关状态。
 BOOL SLProfileEnabled(void);
 
+/// 改总开关（环形扇的「伪装主页」球短按走这里）。
+/// 内部包含落盘 + 关掉时的清场 / 恢复真实值，跟编辑页那个开关完全同一套。
+void SLProfileSetEnabled(BOOL on);
+
 /// 已填内容条目数（给设置页右侧显示 "已填 3 项" 用）。
 NSInteger SLProfileFilledCount(void);
 

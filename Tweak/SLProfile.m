@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.10.1"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.10.2"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -1977,8 +1977,11 @@ static void SLProfForceCover(void) {
 //
 // 现在三层：请求参数换 id（主路）→ dataSource 兜底（万一某版本不读 getter）→ 页面重建。
 
+// v0.10.2：原来「模拟作品」是第 0 段第二个开关，跟总开关分开判。
+// 用户要求合并 —— 总开关开着就该连作品一起模拟，关掉就一起收。
+// 这里直接跟随总开关；SLProfKeyWorks 只留给老备份文件，读回来也不再生效。
 static BOOL SLProfWorksEnabled(void) {
-    return SLProfBoolGlobal(SLProfKeyWorks, YES);      // 默认开，全局（不按账号分家）
+    return SLProfileEnabled();
 }
 
 static NSMutableDictionary *sSLWorkSrc = nil;    // uid -> dataSource（内存兜底，可选）
@@ -4987,6 +4990,25 @@ void SLProfileStart(void) {
 
 #pragma mark - 编辑器
 
+// 总开关的唯一写入点（编辑页开关、环形扇短按都走这里）。
+// 关掉时除了清场，还要把「恢复真实值」的窗口打开 —— 巡检只在那个窗口里
+// 把页面上残留的预设名字 / 头像刷回真值，不然会一直挂到下次重进主页。
+void SLProfileSetEnabled(BOOL on) {
+    BOOL was = SLProfileEnabled();
+    SLProfSetBoolGlobal(on, SLProfKeyEnabled);
+    if (on) {
+        SLLog(@"PROF| 总开关 = 1（全局）");
+        // 已经停在「我」页就立刻换背景；其余字段下一拍巡检会套用
+        if (was != on) { if (SLProfGate()) SLProfForceCover(); }
+        return;
+    }
+    if (was) {
+        SLProfOnMasterOff();                             // 清贴图 / 作品源 / 巡检状态
+        sSLRestoreUntil = [NSProcessInfo processInfo].systemUptime + 8.0;
+    }
+    SLLog(@"PROF| 总开关 = 0（全局）");
+}
+
 @implementation SLProfileEditorController
 
 - (instancetype)init {
@@ -5016,7 +5038,7 @@ void SLProfileStart(void) {
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
     (void)tv;
-    if (s == 0) return 2;      // 启用 / 模拟作品
+    if (s == 0) return 1;      // 只有「启用」（模拟作品已合并进来）
     if (s == 1) return 3;      // 昵称 / 抖音号 / 简介
     return 6;                  // 作品/关注/粉丝/获赞/互关/播放倍率
 }
@@ -5044,15 +5066,12 @@ void SLProfileStart(void) {
     if (ip.section == 0) {
         UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
         sw.tag = ip.row;
-        if (ip.row == 0) sw.on = SLProfileEnabled();
-        else sw.on = SLProfWorksEnabled();
+        sw.on = SLProfileEnabled();
         [sw addTarget:self action:@selector(sl_toggle:) forControlEvents:UIControlEventValueChanged];
-        cell.textLabel.text = (ip.row == 0) ? @"启用" : @"模拟作品";
-        if (ip.row != 0) {
-            cell.detailTextLabel.text = @"按对方 id 联网拉取";
-            cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
-            cell.detailTextLabel.textColor = [UIColor tertiaryLabelColor];
-        }
+        cell.textLabel.text = @"启用";
+        cell.detailTextLabel.text = @"含模拟作品";
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+        cell.detailTextLabel.textColor = [UIColor tertiaryLabelColor];
         cell.accessoryView = sw;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
@@ -5088,18 +5107,9 @@ void SLProfileStart(void) {
 }
 
 - (void)sl_toggle:(UISwitch *)sw {
-    switch (sw.tag) {
-        case 0:
-            SLProfSetBoolGlobal(sw.on, SLProfKeyEnabled);
-            if (!sw.on) SLProfOnMasterOff();             // 关了就把贴图 / 作品源一起清掉
-            SLLog(@"PROF| 总开关 = %d（全局）", sw.on);
-            break;
-        case 1:
-            SLProfSetBoolGlobal(sw.on, SLProfKeyWorks);
-            SLLog(@"PROF| 模拟作品 = %d（全局）", sw.on);
-            break;
-        default: break;
-    }
+    (void)sw.tag;
+    // 跟环形扇那颗「伪装主页」球走同一个入口，行为不会两样
+    SLProfileSetEnabled(sw.on);
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
