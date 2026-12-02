@@ -6,6 +6,7 @@
 #import "SLAMREncoder.h"
 #import "SLFan.h"
 #import "SLTTSComposeController.h"
+#import "SLProfile.h"
 #import "AWECATTSVoiceListController.h"
 #import "AWECAUtils.h"
 #import "AWECAAudioReplacer.h"
@@ -2036,6 +2037,8 @@ static UIImage *SLTransparentImage(void) {
     SLArmedSource src = [SLVoicePack isOneShotPending] ? [SLVoicePack armedSource] : SLArmedSourceNone;
     [_fan sl_setOn:(src == SLArmedSourcePack) forItem:SLFanItemPack];
     [_fan sl_setOn:(src == SLArmedSourceAI) forItem:SLFanItemCompose];
+    // 伪装主页那颗：总开关开着才亮（它同时管模拟作品，见 SLProfileSetEnabled）
+    [_fan sl_setOn:SLProfileEnabled() forItem:SLFanItemProfile];
     // 扇压在球下面：手指是从球心出发的，球本身不能被盖住
     [sv insertSubview:_fan belowSubview:self];
     [_fan sl_show];
@@ -2145,6 +2148,20 @@ static UIImage *SLTransparentImage(void) {
         } else {
             [AWECAUtils showToast:@"装填失败 · 音频可能已被清理" duration:1.8];
         }
+        return;
+    }
+
+    if (item == SLFanItemProfile) {
+        // 短按 = 总开关（模拟作品已合并进来，一起开 / 一起收），长按 = 伪装编辑页
+        if (secondary) {
+            if (!host) return;
+            [SLFloatPanelController presentFrom:host root:[[SLProfileEditorController alloc] init]];
+            return;
+        }
+        BOOL on = !SLProfileEnabled();
+        SLProfileSetEnabled(on);
+        [AWECAUtils showToast:(on ? @"伪装主页已开 · 含模拟作品" : @"伪装主页已关 · 恢复真实主页")
+                     duration:1.6];
         return;
     }
 

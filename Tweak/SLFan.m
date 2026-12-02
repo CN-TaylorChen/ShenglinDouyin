@@ -1,6 +1,6 @@
 //
 //  SLFan.m
-//  声临 · 抖音版 —— 长按浮球展开的四个功能球
+//  声临 · 抖音版 —— 长按浮球展开的五个功能球
 //
 
 #import "SLFan.h"
@@ -12,9 +12,9 @@
 #define SLFanBallSide   44.0
 #define SLFanBallR      22.0
 #define SLFanRadius0    92.0
-// 相邻夹角 = 2*54/3 = 36°，弦长 = 2R·sin18° = 0.618R，要 ≥44 就得 R ≥ 71.2，取 74 留余量。
+// 相邻夹角 = 2*72/4 = 36°，弦长 = 2R·sin18° = 0.618R，要 ≥44 就得 R ≥ 71.2，取 74 留余量。
 #define SLFanRadiusMin  74.0
-#define SLFanHalf       54.0
+#define SLFanHalf       72.0
 // 停住多久切成二级功能。和 Vcam 一致，太短会误触，太长手指会等。
 #define SLFanArmDelay   0.55
 // 命中半径比球半径大 6pt：手指压在球边上也算命中，滑动时不用瞄得那么准。
@@ -144,7 +144,7 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
 
     CGRect safe = CGRectInset(CGRectMake(0, 0, _hostSize.width, _hostSize.height), 8.0, 8.0);
     CGRect ballSafe = CGRectInset(safe, SLFanBallR, SLFanBallR);
-    CGPoint pts[5];
+    CGPoint pts[SLFanItemCount];
     CGPoint c = _center;
 
     if (ballSafe.size.width > 0 && ballSafe.size.height > 0) {
@@ -269,7 +269,7 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
         glow.opacity = 0.0;
         [b.layer addSublayer:glow];
 
-        // 二级功能的「按住进度环」：只有引擎 / 语音包 / 生成会用到，其余常驻隐藏。
+        // 二级功能的「按住进度环」：只有引擎 / 语音包 / 生成 / 伪装主页会用到，其余常驻隐藏。
         CAShapeLayer *prog = [CAShapeLayer layer];
         prog.frame = b.bounds;
         prog.path = [UIBezierPath bezierPathWithArcCenter:CGPointMake(SLFanBallR, SLFanBallR)
@@ -342,6 +342,7 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
             case SLFanItemEngine: return @"music.note.list";
             case SLFanItemPack:   return @"list.bullet";
             case SLFanItemCompose:return @"mic.fill";
+            case SLFanItemProfile:return @"person.crop.circle.badge.checkmark";
             default:              return @"questionmark";
         }
     }
@@ -349,6 +350,7 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
         case SLFanItemEngine: return @"waveform";
         case SLFanItemPack:   return (_on[SLFanItemPack] ? @"shippingbox.fill" : @"shippingbox");
         case SLFanItemCompose:return (_on[SLFanItemCompose] ? @"text.bubble.fill" : @"text.bubble");
+        case SLFanItemProfile:return (_on[SLFanItemProfile] ? @"person.crop.circle.fill" : @"person.crop.circle");
         default:              return @"gearshape";
     }
 }
@@ -358,6 +360,7 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
         case SLFanItemEngine:  return @"引擎";
         case SLFanItemPack:    return @"语音包";
         case SLFanItemCompose: return @"生成语音";
+        case SLFanItemProfile: return @"伪装主页";
         default:               return @"设置";
     }
 }
@@ -367,13 +370,14 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
         case SLFanItemEngine:  return @"音色库";
         case SLFanItemPack:    return @"语音包库";
         case SLFanItemCompose: return @"合成面板";
+        case SLFanItemProfile: return @"伪装设置";
         default:               return @"";
     }
 }
 
 - (BOOL)sl_hasSecondary:(NSInteger)item {
-    // 除「设置」以外三颗都有二级功能（合成球长按 = 进合成面板）
-    return (item >= SLFanItemEngine && item <= SLFanItemCompose);
+    // 除「设置」以外四颗都有二级功能（合成球长按 = 进合成面板）
+    return (item >= SLFanItemEngine && item <= SLFanItemProfile);
 }
 
 - (void)sl_applyLook:(NSInteger)i {
