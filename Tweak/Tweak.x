@@ -14,6 +14,8 @@
 #import "SLProfile.h"
 #import "SLBallCommand.h"
 #import "SLVoicePack.h"
+#import "SLTTSLast.h"
+#import "SLPipeline.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <UIKit/UIKit.h>
@@ -53,7 +55,6 @@ BOOL SLTTSPageIsEnabled(void) {
 }
 
 BOOL SLTTSPageArm(NSString *audioPath, double duration, NSData *pcm16k, NSString *text) {
-    (void)duration;
     (void)pcm16k;   // 抖音走文件替换，用不上 16k PCM；参数保留只为兼容原有调用点
     if (![audioPath isKindOfClass:[NSString class]] || audioPath.length == 0) return NO;
     // v0.5.2：不再看「评论录音转音色」开关。用户在文本转语音页主动合成出来的，
@@ -70,6 +71,16 @@ BOOL SLTTSPageArm(NSString *audioPath, double duration, NSData *pcm16k, NSString
 
     [SLVoicePack setOneShotPending:YES];
     [SLVoicePack setArmedSource:SLArmedSourceAI];   // 胶囊名字显示「AI 语音」而不是包名
+    // 一次性记录：环形扇的「生成语音」球靠它把这一条装回去；发出去 / 卸载 / 超时就销毁。
+    // 只在「这条还不是当前记录」时写 —— 从扇里重新装填同一条时，lastRawAudioPath 已经
+    // 是别人（或 nil），拿它覆盖会把 raw 写成 amr，AMR 解不回 PCM，再装就装不上了。
+    NSDictionary *prevRec = [SLTTSLast last];
+    if (!prevRec || ![prevRec[@"path"] isEqualToString:audioPath]) {
+        [SLTTSLast remember:audioPath
+                   duration:duration
+                       text:text
+                        raw:[SLPipeline shared].lastRawAudioPath];
+    }
     SLFloatPush(SLFloatStateReady);
     SLLog(@"TTS-PAGE armed path=%@ textLen=%lu", audioPath.lastPathComponent, (unsigned long)text.length);
 
@@ -81,7 +92,9 @@ BOOL SLTTSPageArm(NSString *audioPath, double duration, NSData *pcm16k, NSString
         AWECAAudioReplacer *r = [AWECAAudioReplacer shared];
         if (r.replacementAudioPath && [r.replacementAudioPath isEqualToString:armed]) {
             [SLVoicePack disarmArmedAudio];
-            SLLog(@"TTS-PAGE armed expired (5min), cleared");
+            // 合成语音是一次性的：超时同样销毁，不能留着再装回来
+            [SLTTSLast clear];
+            SLLog(@"TTS-PAGE armed expired (5min), destroyed");
         }
     });
     return YES;
@@ -93,10 +106,35 @@ void SLClearArmedAudio(void) {
     SLLog(@"armed audio cleared by UI");
 }
 
+// 装填的唯一入口：环形扇的语音包球、语音包页、设置页都走这里。
+// 抖音的 armPack 内部已经包含「记选择 → 设路径 → 置 pending / 来源 → 刷球」，
+// 这里只多做一件「被包顶掉的合成语音当场作废」。
+void SLArmVoicePackAudio(NSDictionary *pack) {
+    if (![pack isKindOfClass:[NSDictionary class]]) return;
+    BOOL wasAI = ([SLVoicePack armedSource] == SLArmedSourceAI);
+    if (wasAI) [SLTTSLast clear];
+    [SLVoicePack armPack:pack completion:^(BOOL ok) {
+        if (!ok) {
+            SLFloatPush(SLFloatStateIdle);
+            SLLog(@"ARM pack from UI failed: %@", pack[@"name"] ?: @"-");
+            return;
+        }
+        SLLog(@"ARM pack from UI ok: %@", pack[@"name"] ?: @"-");
+    }];
+}
+
+// 卸载的唯一入口。合成语音是一次性的 —— 卸载即销毁，之后只能重新生成。
+void SLDisarmArmedAudio(void) {
+    BOOL wasAI = ([SLVoicePack armedSource] == SLArmedSourceAI);
+    [SLVoicePack disarmArmedAudio];   // 清槽 + 关替换 + 球回灰
+    if (wasAI) [SLTTSLast clear];
+    SLLog(@"ARM cleared%@", wasAI ? @" (合成语音已销毁)" : @"");
+}
+
 // 语音包预热：陌陌那边要把包解成 PCM 喂 bus，抖音是文件替换，只需确认包可用，
 // 免得第一次录音才发现包坏了。调用点在 SLEntry（球展开 / 启动后各一次）。
 void SLPackPrewarm(void) {
-    if (![SLVoicePack isEnabled]) return;
+    // 不再看「启用语音包」开关：那个开关已经删了，老用户偏好停在 NO 会让预热静默失效。
     NSDictionary *pack = [SLVoicePack activePack];
     if (!pack) return;
     NSString *path = [SLVoicePack pathOfPack:pack];

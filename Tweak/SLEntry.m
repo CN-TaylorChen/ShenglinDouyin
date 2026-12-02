@@ -2,6 +2,11 @@
 #import "SLSettingsPanel.h"
 #import "SLVoicePackController.h"
 #import "SLVoicePack.h"
+#import "SLTTSLast.h"
+#import "SLAMREncoder.h"
+#import "SLFan.h"
+#import "SLTTSComposeController.h"
+#import "AWECATTSVoiceListController.h"
 #import "AWECAUtils.h"
 #import "AWECAAudioReplacer.h"
 #import "AWECATTSManager.h"
@@ -221,6 +226,10 @@ static BOOL sSLFloatSettleMuted = NO;
 
 @interface SLFloatPanelController : UIViewController
 + (void)presentFrom:(UIViewController *)host root:(UIViewController *)root;
+/// push 非空时，浮窗入场后直接把这一页压进导航栈（音色库这类「必须从设置页进」的页用）
++ (void)presentFrom:(UIViewController *)host root:(UIViewController *)root push:(UIViewController *)push;
+/// 长按扇「引擎」的二级功能。音色库自己没有关闭键，所以垫一层设置页在栈底。
++ (void)presentVoiceListFrom:(UIViewController *)host fishMode:(BOOL)fishMode;
 + (void)presentSettingsFrom:(UIViewController *)host;
 + (BOOL)isSettingsOpen;
 + (void)dismissSettings;
@@ -357,190 +366,11 @@ static UIImage *SLTransparentImage(void) {
 - (void)sl_ttsHideContentDelayed;
 // v0.4.90：内容淡完之后的收缩（单独拆出来好延时）
 - (void)sl_ttsCollapseShape;
-@end
-
-// v0.4.36：胶囊下方展开的语音包列表（点胶囊右端才出现）。
-// 挂在窗口上，和胶囊同一套毛玻璃；点一行即切换，点空白收起。
-@interface SLPackMenu : UIView <AVAudioPlayerDelegate>
-+ (void)showFromAnchor:(UIView *)anchor;
-/// v0.4.41：拖动胶囊时让列表跟着走（不重建，只挪位置）
-+ (void)sl_repositionForAnchor:(UIView *)anchor;
-/// 收球 / 换页时把还开着的列表一起收掉
-+ (void)sl_dismissCurrent;
-/// v0.4.43：列表开着没有（点箭头第二次要能关掉，不是重开一张）
-+ (BOOL)sl_isShowing;
-- (void)sl_buildWithAnchor:(UIView *)anchor;
-- (void)sl_buildNodes;
-- (void)sl_renderRows;
-/// v0.4.43：点文件夹分组标题 = 展开 / 收起（类型写成 UIControl，行视图类在这个 @interface 之后才定义）
-- (void)sl_groupTapped:(UIControl *)row;
-- (void)sl_dismiss;
-- (CGRect)sl_cardFrameForAnchor:(UIView *)anchor width:(CGFloat)cardW height:(CGFloat)cardH;
-@end
-
-@interface SLPackMenuRow : UIControl
-- (void)sl_layoutTitleMarquee;
-@property (nonatomic, strong) UIButton *play;
-@property (nonatomic, strong) UIImageView *icon;
-@property (nonatomic, strong) UILabel *title;
-@property (nonatomic, strong) UIImageView *check;
-@end
-
-@implementation SLPackMenuRow {
-    UIView *_titleClip;
-}
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        // v0.4.39：左侧那个「装饰图标」改成 30pt 圆形试听键。
-        // 它是子控件，自己接走触摸，点它只试听、不选中；点名称那一侧才是切换。
-        _play = [UIButton buttonWithType:UIButtonTypeCustom];
-        _play.frame = CGRectZero;
-        _play.backgroundColor = [UIColor clearColor];
-        [self addSubview:_play];
-
-        _icon = [[UIImageView alloc] initWithFrame:CGRectZero];
-        _icon.contentMode = UIViewContentModeCenter;
-        _icon.backgroundColor = [[UIColor labelColor] colorWithAlphaComponent:0.10];
-        _icon.layer.cornerRadius = 15.0;
-        _icon.tintColor = [UIColor secondaryLabelColor];
-        _icon.userInteractionEnabled = NO;
-        [_play addSubview:_icon];
-
-        _title = [[UILabel alloc] initWithFrame:CGRectZero];
-        _title.font = [UIFont systemFontOfSize:14.0];
-        _title.textColor = [UIColor labelColor];
-        _title.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        _title.userInteractionEnabled = NO;
-        // v0.4.76：跟胶囊同名处理 —— 放不下就滚，放得下就静止。
-        _titleClip = [[UIView alloc] initWithFrame:CGRectZero];
-        _titleClip.clipsToBounds = YES;
-        _titleClip.userInteractionEnabled = NO;
-        [_titleClip addSubview:_title];
-        [self addSubview:_titleClip];
-
-        // v0.4.40：原声不再是列表里的一行 —— 撤销靠「再点一次已选中的那条」。
-        // v0.4.41：右侧永远有一个圈。以前只在选中时冒出一个圆叉，未选中整条右边空着，
-        // 一列名字参差不齐；现在换成标准的单选圈（空圈 / 勾选），一眼看出能选。
-        _check = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
-        _check.contentMode = UIViewContentModeScaleAspectFit;
-        _check.tintColor = [UIColor tertiaryLabelColor];
-        _check.hidden = NO;
-        _check.userInteractionEnabled = NO;
-        [self addSubview:_check];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGRect b = self.bounds;
-    CGFloat h = CGRectGetHeight(b);
-    // v0.4.39：左内距 12 + 试听键 30 + 间距 8 → 文字从 50 起，右侧只留 8pt 蓝点
-    _play.frame = CGRectMake(0, 0, 48.0, h);
-    _icon.frame = CGRectMake(12.0, (h - 30.0) / 2.0, 30.0, 30.0);
-    _icon.layer.cornerRadius = 15.0;
-    CGFloat right = CGRectGetWidth(b) - 12.0;
-    _check.frame = CGRectMake(right - 18.0, (h - 18.0) / 2.0, 18.0, 18.0);
-    CGFloat tw = CGRectGetMinX(_check.frame) - 8.0 - 50.0;
-    _titleClip.frame = CGRectMake(50.0, 0, MAX(0, tw), h);
-    [self sl_layoutTitleMarquee];
-}
-
-/// v0.4.76：行内名字滚动。规则跟胶囊一样：放不下才滚，26pt/s，两端各停 1.2s。
-- (void)sl_layoutTitleMarquee {
-    CGFloat cw = CGRectGetWidth(_titleClip.bounds), chh = CGRectGetHeight(_titleClip.bounds);
-    if (cw <= 0.0) return;
-    [_title.layer removeAnimationForKey:@"slRowMarquee"];
-    CGSize sz = [_title sizeThatFits:CGSizeMake(CGFLOAT_MAX, chh)];
-    CGFloat tw = ceil(sz.width);
-    if (tw <= cw - 6.0) {
-        _title.frame = CGRectMake(0, 0, cw, chh);
-        _title.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        return;
-    }
-    _title.frame = CGRectMake(0, 0, tw, chh);
-    _title.lineBreakMode = NSLineBreakByClipping;
-    CGFloat dist = tw - cw + 4.0;
-    CGFloat hold = 1.2, move = MAX(1.6, dist / 26.0), total = hold + move + hold;
-    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-    a.values = @[@0.0, @0.0, @(-dist), @(-dist), @0.0];
-    a.keyTimes = @[@0.0, @(hold / total), @((hold + move) / total), @0.999, @1.0];
-    a.duration = total;
-    a.repeatCount = HUGE_VALF;
-    a.removedOnCompletion = NO;
-    [_title.layer addAnimation:a forKey:@"slRowMarquee"];
-}
-
-- (void)setHighlighted:(BOOL)highlighted {
-    [super setHighlighted:highlighted];
-    self.backgroundColor = highlighted ? [[UIColor labelColor] colorWithAlphaComponent:0.07] : [UIColor clearColor];
-}
-
-@end
-
-// v0.4.43：下拉列表里的文件夹分组头。
-// 原来下拉列表把所有包平铺成一长条，包一多就找不着；这个可点的标题行把包按文件夹收拢，
-// 点一下展开 / 收起，收起时只留标题，一屏能看全有哪些组。
-@interface SLPackGroupRow : UIControl
-@property (nonatomic, strong) UIImageView *chev;
-@property (nonatomic, strong) UILabel *name;
-@property (nonatomic, strong) UILabel *count;
-@property (nonatomic, assign) BOOL expanded;
-@end
-
-@implementation SLPackGroupRow
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        UIImageSymbolConfiguration *cfg =
-            [UIImageSymbolConfiguration configurationWithPointSize:9.0 weight:UIImageSymbolWeightBold];
-        _chev = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:cfg]];
-        _chev.contentMode = UIViewContentModeScaleAspectFit;
-        _chev.tintColor = [UIColor tertiaryLabelColor];
-        _chev.userInteractionEnabled = NO;
-        [self addSubview:_chev];
-
-        _name = [[UILabel alloc] initWithFrame:CGRectZero];
-        _name.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
-        _name.textColor = [UIColor secondaryLabelColor];
-        _name.lineBreakMode = NSLineBreakByTruncatingTail;
-        _name.userInteractionEnabled = NO;
-        [self addSubview:_name];
-
-        _count = [[UILabel alloc] initWithFrame:CGRectZero];
-        _count.font = [UIFont monospacedDigitSystemFontOfSize:10.5 weight:UIFontWeightRegular];
-        _count.textColor = [UIColor tertiaryLabelColor];
-        _count.userInteractionEnabled = NO;
-        [self addSubview:_count];
-    }
-    return self;
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat h = CGRectGetHeight(self.bounds), w = CGRectGetWidth(self.bounds);
-    _chev.frame = CGRectMake(10.0, (h - 9.0) / 2.0, 9.0, 9.0);
-    CGFloat tx = 25.0;
-    CGFloat avail = MAX(0.0, w - tx - 12.0);
-    CGSize ns = [_name sizeThatFits:CGSizeMake(CGFLOAT_MAX, h)];
-    CGFloat nw = MIN(ns.width, avail);
-    _name.frame = CGRectMake(tx, 0, nw, h);
-    _count.frame = CGRectMake(tx + nw + 6.0, 0, MAX(0.0, avail - nw - 6.0), h);
-}
-
-- (void)setExpanded:(BOOL)expanded {
-    _expanded = expanded;
-    _chev.transform = expanded ? CGAffineTransformMakeRotation((CGFloat)M_PI_2) : CGAffineTransformIdentity;
-}
-
-- (void)setHighlighted:(BOOL)highlighted {
-    [super setHighlighted:highlighted];
-    self.alpha = highlighted ? 0.55 : 1.0;
-}
-
+// 长按扇
+- (void)sl_showFan;
+- (void)sl_hideFan;
+- (SLFanEdge)sl_edgeForCenter:(CGPoint)c inSize:(CGSize)sz;
+- (void)sl_fanPicked:(NSInteger)item secondary:(BOOL)secondary;
 @end
 
 @implementation SLFloatButton {
@@ -606,6 +436,11 @@ static UIImage *SLTransparentImage(void) {
     BOOL _shapeLock;
     // 世代号：快速连点展开/收起时，只让最后一次的 completion 生效。
     NSUInteger _shapeGen;
+    // 长按扇。_fan 挂在球的 superview 上、排在球下面；收起后 0.3s 才摘。
+    SLFanView *_fan;
+    CGPoint _fanHomePos;
+    // 扇展开期间 pan 必须停掉，否则手指在扇上滑选会把球一起拖走
+    UIPanGestureRecognizer *_pan;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -850,10 +685,18 @@ static UIImage *SLTransparentImage(void) {
         [self addTarget:self action:@selector(sl_tap) forControlEvents:UIControlEventTouchUpInside];
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(sl_pan:)];
         [self addGestureRecognizer:pan];
+        _pan = pan;
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sl_longPress:)];
         lp.minimumPressDuration = 0.45;
         lp.allowableMovement = 12;   // 拖动换位置时不会误触
         [self addGestureRecognizer:lp];
+
+        // 胶囊不再有名字 / 箭头 / 收起热区 —— 它只负责显示状态。
+        // 对象留着（布局代码还在引用它们），但永远不显示，也就不可能被点到。
+        _name.hidden = YES;
+        _chev.hidden = YES;
+        _menuBtn.hidden = YES;
+        _homeBtn.hidden = YES;
 
         // v0.4.45：进后台时 CoreAnimation 会把光晕那两条无限循环动画整条摘掉，
         // 图层 opacity 回到 0 —— 切回来就是「呼吸灯没了」，点一下图标（重设状态）才回来。
@@ -1428,7 +1271,6 @@ static UIImage *SLTransparentImage(void) {
     } else {
         // v0.4.41：收起时球要落回「图标那一端」，不是胶囊的左边缘。
         // 向左长（镜像）的胶囊图标在右端，直接缩 origin.x 会让球无视觉地跳到左边去。
-        [SLPackMenu sl_dismissCurrent];   // 球都收了，旁边还挂着列表很怪
         if (wasMirrored) nf.origin.x = CGRectGetMaxX(f) - SLBallSide;
         // v0.4.90：这里**不**立刻把 _mirrored 归零 —— 收起动画期间 frame 还是展开态、
         // 内容仍按镜像排（图标在右端）。提前归零会让自定义头像瞬移到左边，
@@ -1990,7 +1832,6 @@ static UIImage *SLTransparentImage(void) {
             self.frame = f;
             [g setTranslation:CGPointZero inView:sv];
             [self sl_updateMirrorDuringDrag];            // 越过中线就翻面
-            [SLPackMenu sl_repositionForAnchor:self];    // 打开的列表跟着走
         } else if (g.state == UIGestureRecognizerStateEnded
                    || g.state == UIGestureRecognizerStateCancelled) {
             [self sl_settlePillToEdge];                  // 松手贴到最近那条边
@@ -2085,25 +1926,19 @@ static UIImage *SLTransparentImage(void) {
                                       : (CGRectGetMinX(nf) + SLBallSide / 2.0),
                             CGRectGetMidY(nf));
     SLStoreFloatPos(SLClampFloatPos(c, sz), sz);
-    [SLPackMenu sl_repositionForAnchor:self];
 }
 
 - (void)sl_tap {
-    // 长按刚结束时个别机型还会补一次 touchUpInside，这里挡掉，免得胶囊一展开就被收回
+    // 长按刚结束时个别机型还会补一次 touchUpInside，这里挡掉，免得扇刚收起就弹设置
     if (CFAbsoluteTimeGetCurrent() - _longPressAt < 0.7) return;
-    // v0.4.45：展开态点中间不做任何事 —— 用户要的是「点名字毫无反应，只有按住能拖」。
-    // 收回成球只认图标那一端（_homeBtn → sl_homeTap）。
-    if (self.slExpanded) return;
-    // v0.4.85：合成中球是「只有蓝球」那一档，点它就是「现在就想看进度」——
-    // 直接铺开，不用等满 3 秒。这一档不看语音包开关（关了包也会走 #tts 合成）。
-    if (_ttsPhase == 1) {
-        [self sl_ttsReveal];
+    // 胶囊不再由单击展开 —— 它只在合成 / 失败这些「有事发生」的时候自己长出来。
+    // 单击也不进设置：设置入口只剩环形扇里那颗「设置」球，
+    // 单击保持安静 —— 既不弹窗，也不震动，避免被当成「点坏了」。
+    if (_ttsPhase == 2) {          // 失败提示还挂着：点球 = 重来一次
+        [self sl_ttsRetryTapped];
         return;
     }
-    // 关掉「启用语音包」后点球不展开，也不弹任何提示：想让球消失是用户的选择，
-    // 不需要每次点都被告知一遍怎么打开设置。
-    if (![SLVoicePack isEnabled]) return;
-    [self sl_expand:YES animated:YES];
+    return;
 }
 
 - (void)sl_homeDown {
@@ -2121,35 +1956,205 @@ static UIImage *SLTransparentImage(void) {
 }
 
 - (void)sl_menuTap {
-    // v0.4.43：箭头是开关。原来每次点击都「先关旧的再开一张」，看着像点了没反应 ——
-    // 关不掉列表，只能点空白处。
-    if ([SLPackMenu sl_isShowing]) {
-        [SLPackMenu sl_dismissCurrent];
-        return;
-    }
-    [SLPackMenu showFromAnchor:self];
+    // 胶囊右端的箭头已经隐藏，这个方法留着兜底 ——
+    // 万一以后又把箭头露出来，点它就是进语音包页（和长按语音包球同一条路）。
+    UIViewController *host = [AWECAUtils topViewController];
+    if (!host) return;
+    [SLFloatPanelController presentVoicePackFrom:host];
 }
 
 - (void)sl_longPress:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    _longPressAt = CFAbsoluteTimeGetCurrent();
-    // v0.4.47：球态长按任意处进设置；胶囊态仅 logo 端（图标那一端）长按进设置，
-    // 中段长按留给拖动——「长按 logo 进设置」与「长按中段拖动」互不冲突。
-    if (self.slExpanded) {
-        CGPoint p = [g locationInView:self];
-        if (!CGRectContainsPoint(_homeBtn.frame, p)) return;
-    }
-    // v0.4.65：设置已开着时长按球 = 关闭设置（不必再点「完成」）
-    if ([SLFloatPanelController isSettingsOpen]) {
-        [SLFloatPanelController dismissSettings];
-        _longPressAt = CFAbsoluteTimeGetCurrent();
+    // 合成中长按 = 取消，失败时长按 = 重试，这两档不出扇。
+    // 胶囊里虽然也有按钮，但手指本来就压在球上，按住松开最省事。
+    if (_ttsPhase != 0) {
+        if (g.state == UIGestureRecognizerStateBegan) {
+            _longPressAt = CFAbsoluteTimeGetCurrent();
+            if (_ttsPhase == 1) [self sl_ttsCancelTapped];
+            else if (_ttsPhase == 2) [self sl_ttsRetryTapped];
+        }
         return;
     }
-    UIViewController *top = [AWECAUtils topViewController];
-    if (!top) return;
-    [SLFloatPanelController presentSettingsFrom:top];
-    // 重新打时间戳：松手时的 touchUpInside 不会再误触发「展开 / 收起」
-    _longPressAt = CFAbsoluteTimeGetCurrent();
+
+    UIView *sv = self.superview;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _longPressAt = CFAbsoluteTimeGetCurrent();
+        // 设置已经开着：长按 = 关掉它（老习惯，别让用户再找「完成」）
+        if ([SLFloatPanelController isSettingsOpen]) {
+            [SLFloatPanelController dismissSettings];
+            return;
+        }
+        _pan.enabled = NO;   // 扇展开期间手指要在扇上滑动，球不能跟着跑
+        [self sl_showFan];
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateChanged) {
+        if (_fan) [_fan sl_trackPoint:[g locationInView:sv]];
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateEnded ||
+        g.state == UIGestureRecognizerStateCancelled) {
+        _longPressAt = CFAbsoluteTimeGetCurrent();
+        _pan.enabled = YES;
+        SLFanView *f = _fan;
+        // 必须在 sl_hideFan 之前读 —— 收起会把 hover 清成 -1
+        NSInteger picked = f ? f.slPicked : -1;
+        BOOL secondary = f ? f.slPickedSecondary : NO;
+        [self sl_hideFan];
+        // 手势被系统打断（来电 / 切后台）= 不执行；空白处松手也什么都不做
+        if (g.state != UIGestureRecognizerStateEnded) return;
+        if (picked < 0) return;
+        [self sl_fanPicked:picked secondary:secondary];
+        // 重新打时间戳：松手时的 touchUpInside 不会再误触发切页
+        _longPressAt = CFAbsoluteTimeGetCurrent();
+    }
+}
+
+#pragma mark 长按扇
+
+// 球贴哪条边：取四个方向里最近的那条。贴角落时上下 / 左右距离接近，
+// 取到哪条都不算错 —— SLFanView 内部会缩半径、推扇心，保证整扇不出屏。
+- (SLFanEdge)sl_edgeForCenter:(CGPoint)c inSize:(CGSize)sz {
+    CGFloat dL = c.x, dR = sz.width - c.x, dT = c.y, dB = sz.height - c.y;
+    CGFloat m = MIN(MIN(dL, dR), MIN(dT, dB));
+    if (m == dL) return SLFanEdgeLeft;
+    if (m == dR) return SLFanEdgeRight;
+    if (m == dT) return SLFanEdgeTop;
+    return SLFanEdgeBottom;
+}
+
+- (void)sl_showFan {
+    UIView *sv = self.superview;
+    if (!sv || _fan) return;
+    // 几何按屏幕量：sv 不一定等于整屏，两者取小的那个，保证扇不会被画出界
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    CGSize sz = CGSizeMake(MIN(sv.bounds.size.width, scr.width),
+                           MIN(sv.bounds.size.height, scr.height));
+    _fanHomePos = self.center;
+    _fan = [[SLFanView alloc] initWithHostSize:sz ballCenter:self.center
+                                          edge:[self sl_edgeForCenter:self.center inSize:sz]];
+    // 亮灯按「槽位来源」一一对应，两颗球永远互斥。
+    SLArmedSource src = [SLVoicePack isOneShotPending] ? [SLVoicePack armedSource] : SLArmedSourceNone;
+    [_fan sl_setOn:(src == SLArmedSourcePack) forItem:SLFanItemPack];
+    [_fan sl_setOn:(src == SLArmedSourceAI) forItem:SLFanItemCompose];
+    // 扇压在球下面：手指是从球心出发的，球本身不能被盖住
+    [sv insertSubview:_fan belowSubview:self];
+    [_fan sl_show];
+
+    // 球贴角落时扇心被推进了安全区，球得跟着走，否则就是「球在一处、扇在另一处」
+    CGPoint fc = _fan.slFanCenter;
+    if (!CGPointEqualToPoint(fc, self.center)) {
+        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ self.center = fc; } completion:nil];
+    }
+}
+
+- (void)sl_hideFan {
+    SLFanView *f = _fan;
+    _fan = nil;
+    if (!f) return;
+    [f sl_hide];
+    // 球滑回展开前的位置
+    if (!CGPointEqualToPoint(_fanHomePos, self.center)) {
+        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut
+                         animations:^{ self.center = _fanHomePos; } completion:nil];
+    }
+    // 等收起动画跑完再摘，直接 remove 会「啪」地消失
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{ [f removeFromSuperview]; });
+}
+
+// 松手后的分派。secondary = 在那颗球上停住 0.55s 之后才松的手。
+- (void)sl_fanPicked:(NSInteger)item secondary:(BOOL)secondary {
+    UIViewController *host = [AWECAUtils topViewController];
+
+    if (item == SLFanItemEngine) {
+        AWECATTSManager *mgr = [AWECATTSManager shared];
+        if (secondary) {   // 音色库
+            if (!host) return;
+            [SLFloatPanelController presentVoiceListFrom:host fishMode:mgr.fishEngine];
+            return;
+        }
+        mgr.fishEngine = !mgr.fishEngine;
+        [mgr saveConfig];
+        [AWECAUtils showToast:(mgr.fishEngine ? @"合成引擎：Fish" : @"合成引擎：火山")
+                     duration:1.4];
+        return;
+    }
+
+    if (item == SLFanItemPack) {
+        if (secondary) {   // 语音包库（和设置页同一个页面）
+            if (!host) return;
+            [SLFloatPanelController presentVoicePackFrom:host];
+            return;
+        }
+        // 短按 = 装填 / 卸载。只有「槽里是自己的包」才卸载；
+        // 槽里是合成语音时这一下是「换回语音包」，不能把别人的语音卸掉。
+        if ([SLVoicePack isOneShotPending] && [SLVoicePack armedSource] == SLArmedSourcePack) {
+            SLDisarmArmedAudio();
+            [AWECAUtils showToast:@"已卸载 · 下一条发原声" duration:1.5];
+            return;
+        }
+        NSDictionary *pack = [SLVoicePack activePack];
+        if (!pack) {
+            // 从没选过包：直接进语音包页挑。一页能滚、能导入删除，
+            // 比原来那个固定高度的下拉列表抗得住「包很多」。
+            if (!host) return;
+            [SLFloatPanelController presentVoicePackFrom:host];
+            return;
+        }
+        SLArmVoicePackAudio(pack);   // 清槽 + 装路径 + 置来源，三处入口共用
+        SLPackPrewarm();
+        [AWECAUtils showToast:[NSString stringWithFormat:@"已装好「%@」· 下一条发它", pack[@"name"] ?: @"语音包"]
+                     duration:1.8];
+        return;
+    }
+
+    if (item == SLFanItemCompose) {
+        // 短按 = 装填 / 卸载「这一次还没发出去的合成语音」（发过就作废），
+        // 长按（停住 0.55s）= 合成面板
+        if (secondary) {
+            if (!host) return;
+            [SLFloatPanelController presentFrom:host root:[[SLTTSComposeController alloc] init]];
+            return;
+        }
+        // 槽里是 AI（页面合成、口令 #tts 都算）→ 这一下是卸载，连同记录一起销毁
+        if ([SLVoicePack isOneShotPending] && [SLVoicePack armedSource] == SLArmedSourceAI) {
+            SLDisarmArmedAudio();
+            [AWECAUtils showToast:@"已卸载 · 这条合成语音已作废" duration:1.8];
+            return;
+        }
+        NSDictionary *last = [SLTTSLast last];
+        if (!last) {
+            [AWECAUtils showToast:@"还没合成过语音 · 先进面板做一条" duration:1.8];
+            if (!host) return;
+            [SLFloatPanelController presentFrom:host root:[[SLTTSComposeController alloc] init]];
+            return;
+        }
+        // PCM 只从 raw 那份解（AMR 解不回来），和合成页装填走同一个函数
+        NSString *raw = last[@"raw"] ?: last[@"path"];
+        NSData *pcm = [SLAMREncoder pcmMono16AtPath:raw sampleRate:16000.0];
+        if (pcm.length < 1600) {
+            // raw 已失效（被清过 / 只剩 amr），这条不可能装得回去 —— 直接作废
+            [SLTTSLast clear];
+            [AWECAUtils showToast:@"这条合成语音已失效 · 重新生成一条" duration:1.8];
+            return;
+        }
+        if (SLTTSPageArm(last[@"path"], [last[@"dur"] doubleValue], pcm, last[@"text"])) {
+            [AWECAUtils showToast:[NSString stringWithFormat:@"已装好合成语音 · %@",
+                                   [SLTTSLast summaryOf:last]] duration:1.8];
+        } else {
+            [AWECAUtils showToast:@"装填失败 · 音频可能已被清理" duration:1.8];
+        }
+        return;
+    }
+
+    // 设置
+    if (!host) return;
+    if ([SLFloatPanelController isSettingsOpen]) {
+        [SLFloatPanelController dismissSettings];
+        return;
+    }
+    [SLFloatPanelController presentSettingsFrom:host];
 }
 
 #pragma mark 布局
@@ -2316,462 +2321,6 @@ static UIImage *SLTransparentImage(void) {
 
 @end
 
-#pragma mark - 胶囊下拉：语音包列表
-
-// v0.4.41：全场最多一个列表。拖动胶囊时要能让它跟着走，所以要有个引用。
-static __weak SLPackMenu *sSLPackMenu = nil;
-
-// v0.4.43：哪些文件夹在下拉列表里是展开的。
-// 默认全收起（这样一屏能看全有哪几个组），但把「当前已装填那条所在组」自动展开，
-// 免得用户打开列表却看不见自己在用的是哪个。
-static NSMutableSet<NSString *> *sSLExpandedFolders = nil;
-static NSMutableSet<NSString *> *SLExpandedFolderSet(void) {
-    if (!sSLExpandedFolders) {
-        sSLExpandedFolders = [NSMutableSet set];
-        if ([SLVoicePack isOneShotPending]) {
-            NSString *f = [SLVoicePack activePack][@"folder"];
-            if (f.length) [sSLExpandedFolders addObject:f];
-        }
-    }
-    return sSLExpandedFolders;
-}
-
-@implementation SLPackMenu {
-    UIControl *_catcher;
-    UIView *_card;
-    UIVisualEffectView *_blur;
-    UIView *_hair;
-    UIImageView *_haze;     // v0.4.76：跟胶囊同源的色晕
-    UIScrollView *_list;
-    NSArray<NSDictionary *> *_nodes;      // 渲染节点：分组头 / 语音包 / 空占位
-    NSMutableArray<UIView *> *_rowViews;
-    CGFloat _cardW;
-    AVAudioPlayer *_player;
-    NSInteger _playingRow;
-    __weak UIView *_anchor;
-}
-
-+ (void)showFromAnchor:(UIView *)anchor {
-    UIWindow *win = anchor.window;
-    if (!win || !anchor) return;
-    if (sSLPackMenu) [sSLPackMenu sl_dismiss];   // 不叠第二张
-    SLPackMenu *m = [[SLPackMenu alloc] initWithFrame:win.bounds];
-    m.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [win addSubview:m];
-    sSLPackMenu = m;
-    [m sl_buildWithAnchor:anchor];
-}
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    self = [super initWithFrame:frame];
-    if (self) {
-        self.backgroundColor = [UIColor clearColor];
-        _playingRow = -1;
-        _catcher = [[UIControl alloc] initWithFrame:self.bounds];
-        _catcher.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        _catcher.backgroundColor = [UIColor clearColor];
-        [_catcher addTarget:self action:@selector(sl_dismiss) forControlEvents:UIControlEventTouchUpInside];
-        [self addSubview:_catcher];
-    }
-    return self;
-}
-
-// v0.4.41：卡片位置只在这里算一次。拖动胶囊时按同一套规则重算，列表就像挂在胶囊上。
-- (CGRect)sl_cardFrameForAnchor:(UIView *)anchor width:(CGFloat)cardW height:(CGFloat)cardH {
-    CGRect ar = [anchor convertRect:anchor.bounds toView:self];
-    CGFloat winW = CGRectGetWidth(self.bounds);
-    CGFloat winH = CGRectGetHeight(self.bounds);
-    CGFloat x = CGRectGetMaxX(ar) - cardW;
-    x = MAX(12.0, MIN(x, winW - 12.0 - cardW));
-    CGFloat y = CGRectGetMaxY(ar) + 14.0;
-    CGFloat safeB = 0;
-    if (@available(iOS 11.0, *)) safeB = self.safeAreaInsets.bottom;
-    if (y + cardH > winH - safeB - 12.0) y = CGRectGetMinY(ar) - 14.0 - cardH;
-    if (y < 12.0) y = 12.0;   // 上下都挤的时候至少别顶出屏幕
-    return CGRectMake(x, y, cardW, cardH);
-}
-
-+ (void)sl_repositionForAnchor:(UIView *)anchor {
-    SLPackMenu *m = sSLPackMenu;
-    if (!m || !m->_card || !anchor) return;
-    CGRect f = [m sl_cardFrameForAnchor:anchor
-                                  width:CGRectGetWidth(m->_card.frame)
-                                 height:CGRectGetHeight(m->_card.frame)];
-    m->_card.frame = f;
-}
-
-+ (void)sl_dismissCurrent {
-    SLPackMenu *m = sSLPackMenu;
-    if (m) [m sl_dismiss];
-}
-
-+ (BOOL)sl_isShowing {
-    return sSLPackMenu != nil;
-}
-
-// 列表是全屏遮罩（点空白收起），但胶囊必须还能被按住拖动 ——
-// 所以落在胶囊上的触摸原样交回给它自己，其余照旧由遮罩处理。
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *anchor = _anchor;
-    if (anchor && anchor.window == self.window) {
-        CGPoint p = [self convertPoint:point toView:anchor];
-        if ([anchor pointInside:p withEvent:event]) return [anchor hitTest:p withEvent:event];
-    }
-    return [super hitTest:point withEvent:event];
-}
-
-// v0.4.43：外壳只建一次（卡片 / 玻璃 / 描边 / 滚动容器）。
-// 行视图交给 sl_renderRows —— 折叠切换时只重建行、不动玻璃层，
-// 免得 UIVisualEffectView 反复改尺寸又留残影。
-- (void)sl_buildWithAnchor:(UIView *)anchor {
-    _anchor = anchor;
-    CGRect ar = [anchor convertRect:anchor.bounds toView:self];
-    CGFloat cardW = CGRectGetWidth(ar);
-    // v0.4.76：胶囊宽度改成跟名字走、最窄 146。列表不跟着缩 ——
-    // 行内固定占掉 88pt（试听键 48 + 间距 8 + 右侧圈 18 + 内边距），
-    // 卡片再跟着收到 146，名字只剩 58pt，滚起来也读不下去。
-    if (cardW < SLMenuMinW) cardW = SLMenuMinW;
-    _cardW = cardW;
-
-    _card = [[UIView alloc] initWithFrame:[self sl_cardFrameForAnchor:anchor width:cardW height:120.0]];
-    _card.layer.cornerRadius = 22.0;
-    _card.layer.cornerCurve = kCACornerCurveContinuous;
-    _card.layer.shadowColor = [UIColor blackColor].CGColor;
-    _card.layer.shadowOpacity = 0.20;
-    _card.layer.shadowRadius = 20.0;
-    _card.layer.shadowOffset = CGSizeMake(0, 8);
-    _card.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_card.bounds cornerRadius:22.0].CGPath;
-    [self addSubview:_card];
-
-    // v0.4.46：跟胶囊同一套超薄材质，下来时不会「突然变实」。
-    _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
-    _blur.frame = _card.bounds;
-    _blur.layer.cornerRadius = 22.0;
-    _blur.layer.cornerCurve = kCACornerCurveContinuous;
-    _blur.clipsToBounds = YES;
-    [_card addSubview:_blur];
-
-    // v0.4.76：列表底跟胶囊同源。同一条色带，但压到 6×1 再拉满 ——
-    // 32×6 直接铺到 190pt 高会拉出一道竖光带（像刷了金属漆），
-    // 降到 6 段只剩「哪边偏冷、哪边偏暖」的大块走向；面积大，浓度也从 0.36 收到 0.22。
-    if ([anchor isKindOfClass:[SLFloatButton class]]) {
-        UIImage *icon = [(SLFloatButton *)anchor sl_customIconImage];
-        UIImage *hz = icon ? SLHazeImage(icon, 6, 1) : nil;
-        if (hz) {
-            _haze = [[UIImageView alloc] initWithFrame:_blur.contentView.bounds];
-            _haze.image = hz;
-            _haze.contentMode = UIViewContentModeScaleToFill;
-            _haze.alpha = 0.22;
-            _haze.userInteractionEnabled = NO;
-            _haze.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            [_blur.contentView addSubview:_haze];
-        }
-    }
-
-    // v0.4.46：跟胶囊边缘同一个规格（0.8pt / 0.6）—— 材质透下来之后，
-    // 这圈高光是「玻璃」和「背景」之间唯一的界线。
-    _hair = [[UIView alloc] initWithFrame:CGRectInset(_card.bounds, 0.4, 0.4)];
-    _hair.layer.cornerRadius = 21.6;
-    _hair.layer.cornerCurve = kCACornerCurveContinuous;
-    _hair.layer.borderWidth = 0.8;
-    _hair.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.6].CGColor;
-    _hair.userInteractionEnabled = NO;
-    [_card addSubview:_hair];
-
-    _list = [[UIScrollView alloc] initWithFrame:CGRectZero];
-    _list.showsVerticalScrollIndicator = NO;
-    _list.alwaysBounceVertical = NO;
-    _list.backgroundColor = [UIColor clearColor];
-    [_card addSubview:_list];
-
-    [self sl_buildNodes];
-    [self sl_renderRows];
-
-    _card.alpha = 0.0;
-    _card.transform = CGAffineTransformMakeScale(0.96, 0.96);
-    _card.transform = CGAffineTransformTranslate(_card.transform, 0, -6);
-    [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self->_card.alpha = 1.0;
-        self->_card.transform = CGAffineTransformIdentity;
-    } completion:nil];
-}
-
-// v0.4.43：把包按文件夹摊成节点序列。
-// 只有一个组时不出标题（多一行纯属浪费）；多个组时每组一行可点的标题，默认收起。
-- (void)sl_buildNodes {
-    NSMutableArray<NSDictionary *> *nodes = [NSMutableArray array];
-    NSArray<NSDictionary *> *all = [SLVoicePack allPacks];
-    if (!all.count) {
-        // 一条包都没有时给一行说明，别弹出一张只有内边距的空卡片
-        _nodes = @[@{@"kind": @"empty", @"title": @"还没有语音包 · 长按球进设置导入"}];
-        return;
-    }
-
-    NSMutableArray<NSString *> *names = [NSMutableArray array];
-    NSMutableDictionary<NSString *, NSArray *> *byFolder = [NSMutableDictionary dictionary];
-    for (NSString *f in [SLVoicePack folders]) {
-        if ([f isEqualToString:@"未分组"]) continue;      // 未分组永远排最后
-        NSArray *packs = [SLVoicePack packsInFolder:f];
-        if (!packs.count) continue;
-        [names addObject:f];
-        byFolder[f] = packs;
-    }
-    NSArray *ungrouped = [SLVoicePack packsInFolder:@"未分组"];
-    NSInteger groups = (NSInteger)names.count + (ungrouped.count ? 1 : 0);
-
-    // 就一个组的时候，标题行纯属多余，直接平铺
-    if (groups <= 1) {
-        NSArray *flat = ungrouped.count ? ungrouped
-                       : (names.count ? byFolder[names.firstObject] : all);
-        for (NSDictionary *p in flat) {
-            [nodes addObject:@{@"kind": @"pack", @"title": p[@"name"] ?: @"未命名", @"pack": p}];
-        }
-        _nodes = nodes;
-        return;
-    }
-
-    NSMutableSet<NSString *> *expanded = SLExpandedFolderSet();
-    for (NSString *f in names) {
-        NSArray *packs = byFolder[f];
-        BOOL exp = [expanded containsObject:f];
-        [nodes addObject:@{@"kind": @"group", @"title": f, @"key": f,
-                           @"count": @(packs.count), @"expanded": @(exp)}];
-        if (!exp) continue;
-        for (NSDictionary *p in packs) {
-            [nodes addObject:@{@"kind": @"pack", @"title": p[@"name"] ?: @"未命名", @"pack": p}];
-        }
-    }
-    if (ungrouped.count) {
-        NSString *key = @"未分组";
-        BOOL exp = [expanded containsObject:key];
-        [nodes addObject:@{@"kind": @"group", @"title": key, @"key": key,
-                           @"count": @(ungrouped.count), @"expanded": @(exp)}];
-        if (exp) {
-            for (NSDictionary *p in ungrouped) {
-                [nodes addObject:@{@"kind": @"pack", @"title": p[@"name"] ?: @"未命名", @"pack": p}];
-            }
-        }
-    }
-    _nodes = nodes;
-}
-
-// v0.4.43：按 _nodes 重建行，并重算卡片高度（折叠时行数会变）。
-- (void)sl_renderRows {
-    for (UIView *v in _list.subviews) [v removeFromSuperview];
-    _rowViews = [NSMutableArray array];
-
-    // v0.4.39：行高 44 → 48，给左侧 30pt 圆形试听键留出上下各 9pt
-    static const CGFloat kRowH = 48.0;
-    static const CGFloat kGroupH = 34.0;
-    CGFloat w = _cardW;
-    CGFloat y = 0.0;
-
-    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:13.0
-                                                                                       weight:UIImageSymbolWeightSemibold];
-    for (NSUInteger i = 0; i < _nodes.count; i++) {
-        NSDictionary *info = _nodes[i];
-        BOOL isGroup = [info[@"kind"] isEqualToString:@"group"];
-        CGFloat h = isGroup ? kGroupH : kRowH;
-
-        if (isGroup) {
-            SLPackGroupRow *g = [[SLPackGroupRow alloc] initWithFrame:CGRectMake(0, y, w, h)];
-            g.tag = (NSInteger)i;
-            g.name.text = info[@"title"];
-            g.count.text = [NSString stringWithFormat:@"%ld", (long)[info[@"count"] integerValue]];
-            g.expanded = [info[@"expanded"] boolValue];
-            [g addTarget:self action:@selector(sl_groupTapped:) forControlEvents:UIControlEventTouchUpInside];
-            [_list addSubview:g];
-            [_rowViews addObject:g];
-            y += h;
-            continue;
-        }
-
-        NSDictionary *pack = info[@"pack"];
-        SLPackMenuRow *r = [[SLPackMenuRow alloc] initWithFrame:CGRectMake(0, y, w, h)];
-        r.tag = (NSInteger)i;
-        r.title.text = info[@"title"];
-
-        // v0.4.40：「选中」= 已装好、等下一录音的那一条（不是「上次用过的那条」）。
-        // 发出去之后 pending 被清，这里就不再点亮。
-        BOOL on = pack && [SLVoicePack isOneShotPending] && [SLVoicePack isPackActive:pack];
-        // 左侧 30pt 圆形试听键：点它只试听、不选中；点名称那侧才是装填 / 撤销
-        BOOL placeholder = (pack == nil);
-        r.check.hidden = placeholder;
-        r.check.image = [UIImage systemImageNamed:(on ? @"checkmark.circle.fill" : @"circle")];
-        r.check.tintColor = on ? [UIColor systemBlueColor] : [UIColor tertiaryLabelColor];
-        r.play.tag = (NSInteger)i;
-        [r.play addTarget:self action:@selector(sl_playTapped:) forControlEvents:UIControlEventTouchUpInside];
-        r.play.enabled = !placeholder;
-        r.icon.image = [UIImage systemImageNamed:(placeholder ? @"info.circle" : @"play.fill") withConfiguration:symCfg];
-        r.icon.backgroundColor = on ? [[UIColor systemBlueColor] colorWithAlphaComponent:0.16]
-                                    : [[UIColor labelColor] colorWithAlphaComponent:0.10];
-        r.icon.tintColor = on ? [UIColor systemBlueColor] : (placeholder ? [UIColor tertiaryLabelColor] : [UIColor labelColor]);
-        r.title.textColor = on ? [UIColor systemBlueColor] : (placeholder ? [UIColor secondaryLabelColor] : [UIColor labelColor]);
-        r.title.font = [UIFont systemFontOfSize:14.0 weight:(on ? UIFontWeightSemibold : UIFontWeightRegular)];
-        [r addTarget:self action:@selector(sl_rowTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_list addSubview:r];
-        [_rowViews addObject:r];
-
-        NSDictionary *next = (i + 1 < _nodes.count) ? _nodes[i + 1] : nil;
-        BOOL nextIsGroup = (next != nil) && [next[@"kind"] isEqualToString:@"group"];
-        if (next && !nextIsGroup && !placeholder) {
-            UIView *line = [[UIView alloc] initWithFrame:CGRectMake(50, y + h - 0.25, w - 50 - 12, 0.5)];
-            line.backgroundColor = [[UIColor labelColor] colorWithAlphaComponent:0.10];
-            line.userInteractionEnabled = NO;
-            [_list addSubview:line];
-        }
-        y += h;
-    }
-
-    if (y < 1.0) y = kRowH;
-    _list.contentSize = CGSizeMake(w, y);
-
-    // 最多露 5 行的高度，再多就在卡片内部滚
-    CGFloat cardH = MIN(y, kRowH * 5.0) + 12.0;
-    _card.frame = [self sl_cardFrameForAnchor:_anchor width:w height:cardH];
-    _blur.frame = _card.bounds;
-    _hair.frame = CGRectInset(_card.bounds, 0.4, 0.4);
-    _list.frame = CGRectMake(0, 6, w, cardH - 12.0);
-    _card.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:_card.bounds cornerRadius:22.0].CGPath;
-}
-
-- (void)sl_groupTapped:(UIControl *)row {
-    if (row.tag < 0 || row.tag >= (NSInteger)_nodes.count) return;
-    NSString *key = _nodes[(NSUInteger)row.tag][@"key"];
-    if (!key.length) return;
-    NSMutableSet<NSString *> *set = SLExpandedFolderSet();
-    if ([set containsObject:key]) [set removeObject:key];
-    else [set addObject:key];
-    [self sl_buildNodes];
-    [self sl_renderRows];
-}
-
-#pragma mark 试听
-
-// v0.4.39：点行左侧的圆形键试听这个语音包的第一条音频。
-// 只是"听一下是什么味"，不改变当前选择 —— 选中仍然要点名称那一侧。
-- (void)sl_playTapped:(UIButton *)btn {
-    NSInteger idx = btn.tag;
-    if (idx < 0 || idx >= (NSInteger)_nodes.count) return;
-    NSDictionary *info = _nodes[(NSUInteger)idx];
-    if (!info[@"pack"]) return;   // 分组头 / 空占位没有音频可试听
-
-    // 同一行再点一次 = 停
-    if (_playingRow == idx && _player && _player.playing) {
-        [self sl_stopAudition];
-        return;
-    }
-    [self sl_stopAudition];
-
-    NSString *path = [SLVoicePack pathOfPack:info[@"pack"]];
-    if (!path.length) {
-        [AWECAUtils showToast:@"这个包里还没有音频" duration:1.6];
-        return;
-    }
-
-    NSError *err = nil;
-    AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:&err];
-    if (!p || err) {
-        SLLog(@"PACKMENU 试听打不开：%@ (%@)", path.lastPathComponent, err.localizedDescription);
-        [AWECAUtils showToast:@"这条音频放不出来" duration:1.8];
-        return;
-    }
-    p.delegate = self;
-    AVAudioSession *ses = [AVAudioSession sharedInstance];
-    [ses setCategory:AVAudioSessionCategoryPlayback error:nil];
-    [ses setActive:YES error:nil];
-    if (![p play]) {
-        [AWECAUtils showToast:@"这条音频放不出来" duration:1.8];
-        return;
-    }
-    _player = p;
-    _playingRow = idx;
-    [self sl_markRow:idx playing:YES];
-}
-
-- (void)sl_stopAudition {
-    if (_player) {
-        _player.delegate = nil;
-        [_player stop];
-        _player = nil;
-    }
-    if (_playingRow >= 0) {
-        [self sl_markRow:_playingRow playing:NO];
-        _playingRow = -1;
-    }
-}
-
-- (void)sl_markRow:(NSInteger)idx playing:(BOOL)on {
-    if (idx < 0 || idx >= (NSInteger)_rowViews.count) return;
-    UIView *v = _rowViews[(NSUInteger)idx];
-    if (![v isKindOfClass:[SLPackMenuRow class]]) return;   // 分组标题没有试听态
-    SLPackMenuRow *r = (SLPackMenuRow *)v;
-    // 停止试听后要回落到「这一行本来该有的样子」：选中行仍然是蓝底，别被刷成灰的
-    NSDictionary *info = (idx < (NSInteger)_nodes.count) ? _nodes[(NSUInteger)idx] : nil;
-    NSDictionary *pack = info[@"pack"];
-    BOOL sel = pack && [SLVoicePack isOneShotPending] && [SLVoicePack isPackActive:pack];
-    BOOL hot = on || sel;
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:13.0
-                                                                                     weight:UIImageSymbolWeightSemibold];
-    r.icon.image = [UIImage systemImageNamed:(on ? @"pause.fill" : @"play.fill") withConfiguration:cfg];
-    r.icon.backgroundColor = hot ? [[UIColor systemBlueColor] colorWithAlphaComponent:0.16]
-                                 : [[UIColor labelColor] colorWithAlphaComponent:0.10];
-    r.icon.tintColor = hot ? [UIColor systemBlueColor] : [UIColor labelColor];
-}
-
-- (void)audioPlayerDidFinishPlaying:(AVAudioPlayer *)player successfully:(BOOL)flag {
-    (void)player; (void)flag;
-    [self sl_stopAudition];
-}
-
-- (void)audioPlayerDecodeErrorDidOccur:(AVAudioPlayer *)player error:(NSError *)error {
-    (void)player; (void)error;
-    [self sl_stopAudition];
-}
-
-- (void)sl_rowTapped:(SLPackMenuRow *)row {
-    if (row.tag < 0 || row.tag >= (NSInteger)_nodes.count) return;
-    NSDictionary *pack = _nodes[(NSUInteger)row.tag][@"pack"];
-    if (!pack) return;
-
-    BOOL on = [SLVoicePack isOneShotPending] && [SLVoicePack isPackActive:pack];
-    if (on) {
-        // 再点一次已装好的那条 = 撤销这一发，回到原声（不用发出去消耗掉）
-        [SLVoicePack disarmArmedAudio];
-        [AWECAUtils showToast:@"已切回原声" duration:1.5];
-        SLLog(@"one-shot cancelled by re-tap");
-    } else {
-        // v0.5.x：装填必须落到 AWECAAudioReplacer 上（路径 + enabled）。
-        // 以前这里只置了 one-shot 标记，录音结束判定「没装填」→ 走了 ASR+TTS，
-        // 用户看到的就是「选了包，发出去还是 AI 音色」。
-        [SLVoicePack armPack:pack completion:^(BOOL ok) {
-            if (!ok) {
-                [AWECAUtils showToast:@"这个包的文件不在了，重新导入一次" duration:2.2];
-                return;
-            }
-            [AWECAUtils showToast:[NSString stringWithFormat:@"已装好「%@」· 下一条语音发它", pack[@"name"] ?: @""]
-                         duration:1.8];
-            SLLog(@"one-shot armed %@", pack[@"name"] ?: @"-");
-        }];
-        SLPackPrewarm();
-    }
-    SLRefreshFloatButton();
-    [self sl_dismiss];
-}
-
-- (void)sl_dismiss {
-    [self sl_stopAudition];
-    if (sSLPackMenu == self) sSLPackMenu = nil;
-    [UIView animateWithDuration:0.14 animations:^{
-        self->_card.alpha = 0.0;
-        self->_card.transform = CGAffineTransformMakeScale(0.97, 0.97);
-    } completion:^(BOOL finished) {
-        [self removeFromSuperview];
-    }];
-}
-
-@end
-
 @interface SLFloatPanelController ()
 @property (nonatomic, strong) UIControl *dim;
 @property (nonatomic, strong) UIView *cardWrap;
@@ -2791,6 +2340,17 @@ static SLFloatPanelController *sSLFloatPanel = nil;
 @implementation SLFloatPanelController
 
 + (void)presentFrom:(UIViewController *)host root:(UIViewController *)root {
+    [self presentFrom:host root:root push:nil];
+}
+
++ (void)presentVoiceListFrom:(UIViewController *)host fishMode:(BOOL)fishMode {
+    if (!host) return;
+    AWECATTSVoiceListController *vc = [[AWECATTSVoiceListController alloc] init];
+    vc.fishMode = fishMode;
+    [self presentFrom:host root:[[SLSettingsPanel alloc] init] push:vc];
+}
+
++ (void)presentFrom:(UIViewController *)host root:(UIViewController *)root push:(UIViewController *)push {
     if (!host || !root) return;
     // v0.4.55：设置已开时长按球，topViewController 返回的是设置页本身（它没再 present 东西），
     // 旧判断 host.presentedViewController 拦不住，会叠第二层。改用全局实例判断。
@@ -2805,6 +2365,9 @@ static SLFloatPanelController *sSLFloatPanel = nil;
     // v0.4.54：浮窗盖上来之后把球重新抬到最上层，别让卡片压住它
     [host presentViewController:vc animated:YES completion:^{
         SLRaiseFloatButton();
+        // 浮窗本身是淡入，紧跟着把第二页推进栈 —— 用户看得出自己进了第二层，
+        // 顶上也就有「返回」可回（音色库页自己没有关闭键）。
+        if (push && vc.nav) [vc.nav pushViewController:push animated:NO];
     }];
 }
 
@@ -3353,26 +2916,27 @@ static CGPoint SLLoadFloatPos(CGSize size) {
 
 #pragma mark - 悬浮球挂载
 
-// v0.5.7：#ball 口令的显隐状态。
+// #ball 口令的显隐状态。
 // 只用 hidden，不卸载 —— 球的位置、图标、三态颜色都留着，再打一次口令原样回来。
-// 必须放在 SLEnsureFloatButton 前面：窗口每换一次都会重新挂载，隐藏状态要能带过去。
-static BOOL sSLFloatHidden = NO;
+// 状态落盘：换窗口重新挂载 / 冷启动重启之后，收起过的球不会自己冒回来。
+#define kSLFloatHiddenKey @"SLFloatHidden"
 
 BOOL SLFloatIsHidden(void) {
-    return sSLFloatHidden;
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kSLFloatHiddenKey];
 }
 
 void SLSetFloatHidden(BOOL hidden) {
+    [[NSUserDefaults standardUserDefaults] setBool:hidden forKey:kSLFloatHiddenKey];
     void (^work)(void) = ^{
-        sSLFloatHidden = hidden;
         // 隐藏期间窗口可能换过、球被迁走了，这里重新确保一次再取
-        SLEnsureFloatButton();
+        if (!hidden) SLEnsureFloatButton();
         SLFloatButton *btn = sSLFloatBtn;
         if (!btn) {
             UIWindow *w = SLKeyWindow();
             btn = (SLFloatButton *)[w viewWithTag:SLBtnTag];
         }
         btn.hidden = hidden;
+        if (!hidden) SLRaiseFloatButton();
         [AWECAUtils showToast:(hidden ? @"悬浮球已收起 · 再打 #ball 叫回来"
                                      : @"悬浮球回来了")
                      duration:1.5];
@@ -3383,6 +2947,12 @@ void SLSetFloatHidden(BOOL hidden) {
 }
 
 void SLEnsureFloatButton(void) {
+    // #ball 关掉之后 Watcher 还在每 2 秒重挂，不挡就会自己长回来。
+    if (SLFloatIsHidden()) {
+        SLFloatButton *cur = sSLFloatBtn;
+        if (cur) cur.hidden = YES;
+        return;
+    }
     UIWindow *w = SLKeyWindow();
     if (!w) {
         // 一直拿不到窗口就静默失败了，下次再出现「没有球」根本查不到原因 —— 限频记一条
@@ -3414,7 +2984,6 @@ void SLEnsureFloatButton(void) {
         SLPackPrewarm();   // v0.4.34：启动后就把当前语音包解好，第一次录音也不用等
     }
     // v0.5.7：被 #ball 收起来之后，换窗口重新挂载也不能自己冒头
-    btn.hidden = sSLFloatHidden;
     sSLFloatBtn = btn;
 }
 

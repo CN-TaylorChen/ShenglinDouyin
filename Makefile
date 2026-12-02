@@ -25,6 +25,9 @@ ShenglinDouyin_FILES = Tweak/Tweak.x \
 	Tweak/SLAMREncoder.m \
 	Tweak/SLVoicePack.m \
 	Tweak/SLVoicePackController.m \
+	Tweak/SLFan.m \
+	Tweak/SLTTSLast.m \
+	Tweak/SLBackupPanelController.m \
 	Tweak/SLVoiceImportController.m \
 	Tweak/SLTTSComposeController.m \
 	Tweak/AWECAUtils.m \

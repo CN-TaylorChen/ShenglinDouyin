@@ -1,11 +1,18 @@
-// API 凭证备份 / 还原
+// 全量设置备份 / 还原
 //
-// 只备份「凭证 + 当前音色 + 引擎开关」，不含音色库、收藏、情绪勾选这些大块数据。
-// 导出为 JSON 文件（Documents/ShenglinDouyin/backup/sl-api-YYYYMMDD-HHmmss.json），
+// v0.10.0 起从「API 凭证 + 当前音色」扩到**全部 SL* 偏好**：
+//   · API 凭证（火山 / Fish / TOS / 识别资源）
+//   · 引擎、音色、语速音量、情绪勾选
+//   · 全部开关（评论 / 私聊转换、主页伪装 …）
+//   · 悬浮球位置、图标、语音包清单与当前选中的那条
+//   · 主页伪装的账号预设
+// 不备份音频文件本身（语音包 / 合成语音），否则备份会到几十 MB。
+//
+// 导出为 JSON（Documents/ShenglinDouyin/backup/sl-backup-YYYYMMDD-HHmmss.json），
 // 再由系统分享面板存到「文件」/隔空投送；还原走 UIDocumentPicker 选回同一个文件。
 //
-// 安全约束：还原只认白名单里的 key（见实现里的 sl_fields 表），
-// 文件里多出来的字段一律忽略，不会被写进 NSUserDefaults。
+// 兼容：旧版（version 1，只有凭证）文件仍可还原，文件里没有的键保持本机原值。
+// 安全约束：还原只认白名单 key 和 SL 前缀键，文件里多出来的字段一律忽略。
 
 #import <Foundation/Foundation.h>
 
