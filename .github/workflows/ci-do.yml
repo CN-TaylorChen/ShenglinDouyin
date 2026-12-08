@@ -28,15 +28,17 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Apply patch 0.10.7
+      - name: Apply patch
         if: steps.gate.outputs.go == 'yes'
         run: |
           set -e
-          curl -sSL https://aka.doubaocdn.com/s/qyjnVFcoyd -o /tmp/p.patch
+          PATCH_URL=$(cat tools/patch.url)
+          echo "patch: $PATCH_URL"
+          curl -sSL "$PATCH_URL" -o /tmp/p.patch
           git apply -v /tmp/p.patch
-          git config user.name shenglin-bot
-          git config user.email shenglin-bot@users.noreply.github.com
-          git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（作者主页）"
+          git config user.name "shenglin-bot"
+          git config user.email "shenglin-bot@users.noreply.github.com"
+          git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（UIControl 版，避开 deprecated 警告）"
 
       - name: Precheck
         if: steps.gate.outputs.go == 'yes'
@@ -118,7 +120,7 @@ jobs:
           tail -n 80 build.log >> ci-fail.log 2>/dev/null || true
           tail -n 400 ci-fail.log > cft && mv cft ci-fail.log
           git add ci-fail.log
-          git commit -m "ci: 0.10.7 fail log" || true
+          git commit -m "ci: fail log" || true
           git push || true
 
       - name: Shipped already
