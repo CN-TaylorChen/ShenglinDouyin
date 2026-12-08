@@ -1,0 +1,32 @@
+name: fix-crlf
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore CRLF on settings panel
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git config user.name "Mrs.Taylor"
+          git config user.email "58867752+CN-TaylorChen@users.noreply.github.com"
+          python3 - <<'PY'
+          p = 'Tweak/SLSettingsPanel.m'
+          data = open(p, 'rb').read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+          open(p, 'wb').write(data)
+          print('crlf restored')
+          PY
+          git add Tweak/SLSettingsPanel.m
+          git commit -m "style: 设置页恢复 CRLF 行尾（只改行尾，不改内容）"
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
