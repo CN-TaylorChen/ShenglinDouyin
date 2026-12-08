@@ -5140,7 +5140,7 @@ static NSString *SLProfDigits(id v) {
     return nil;
 }
 
-static NSString *SLProfFirstURL(id obj) {
+static NSString *SLProfDictURL(id obj) {
     if ([obj isKindOfClass:[NSString class]] && [(NSString *)obj length]) return obj;
     if ([obj isKindOfClass:[NSDictionary class]]) {
         id list = ((NSDictionary *)obj)[@"url_list"] ?: ((NSDictionary *)obj)[@"urlList"];
@@ -5249,8 +5249,8 @@ void SLProfileFetchTarget(NSString *input, void (^done)(BOOL ok, NSString *msg))
         put(user[@"sec_uid"], SLProfKeySec, NO);
         put(user[@"uid"], SLProfKeyWant, NO);
 
-        NSString *avatar = SLProfFirstURL(user[@"avatar_larger"]) ?: SLProfFirstURL(user[@"avatar_medium"])
-                        ?: SLProfFirstURL(user[@"avatar_thumb"]);
+        NSString *avatar = SLProfDictURL(user[@"avatar_larger"]) ?: SLProfDictURL(user[@"avatar_medium"])
+                        ?: SLProfDictURL(user[@"avatar_thumb"]);
         if (avatar.length) SLProfSetStr(avatar, SLProfKeyAvatar);
 
         long long like = 0;
