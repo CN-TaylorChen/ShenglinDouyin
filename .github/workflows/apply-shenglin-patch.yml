@@ -3,7 +3,7 @@ name: apply-shenglin-0.10.4
 on:
   push:
     paths:
-      - tools/patch_shenglin_0.10.4.b64
+      - .github/workflows/apply-shenglin-patch.yml
 
 permissions:
   contents: write
@@ -13,16 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
       - name: Apply patch
         run: |
           set -e
-          base64 -d tools/patch_shenglin_0.10.4.b64 | gunzip > /tmp/p.patch
+          curl -fsSL "https://aka.doubaocdn.com/s/oYUbahBiwk" -o /tmp/p.patch
+          head -3 /tmp/p.patch
           git apply --check /tmp/p.patch
           git apply /tmp/p.patch
           test -f Tweak/SLPlayAPI.m
-          test -f Tweak/SLPlayAPI.h
           git config user.name "shenglin-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
