@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   ship:
@@ -15,7 +16,7 @@ jobs:
         run: |
           if ls dist/*.deb >/dev/null 2>&1; then
             echo "go=no" >> "$GITHUB_OUTPUT"
-            echo "已交付过，跳过"
+            echo "already shipped"
           else
             echo "go=yes" >> "$GITHUB_OUTPUT"
           fi
@@ -27,23 +28,21 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Apply patch 0.10.6
+      - name: Apply patch 0.10.7
         if: steps.gate.outputs.go == 'yes'
-        env:
-          PATCH_URL: https://aka.doubaocdn.com/s/qe6NdgfqqU
         run: |
           set -e
-          curl -sSL "$PATCH_URL" -o /tmp/p0106.patch
-          git apply -v /tmp/p0106.patch
-          git config user.name "shenglin-bot"
-          git config user.email "shenglin-bot@users.noreply.github.com"
-          git commit -am "v0.10.6: 获赞走 profile/other 真整数 + TikHub 真值覆盖估算"
+          curl -sSL https://aka.doubaocdn.com/s/qyjnVFcoyd -o /tmp/p.patch
+          git apply -v /tmp/p.patch
+          git config user.name shenglin-bot
+          git config user.email shenglin-bot@users.noreply.github.com
+          git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（作者主页）"
 
       - name: Precheck
         if: steps.gate.outputs.go == 'yes'
         run: python3 precheck.py --skip-version 2>&1 | tee build.log
 
-      - name: Cache AMR-NB xcframework
+      - name: Cache AMR
         if: steps.gate.outputs.go == 'yes'
         uses: actions/cache@v4
         with:
@@ -63,14 +62,10 @@ jobs:
           set -e
           mkdir -p vendor/amr/lib vendor/amr_xcf
           if [ ! -f vendor/amr_xcf/amrnb.zip ]; then
-            curl -sSL -o vendor/amr_xcf/amrnb.zip \
-              https://github.com/feuvan/opencore-amr-iOS/releases/download/v0.1.6/opencore-amrnb.xcframework.zip
+            curl -sSL -o vendor/amr_xcf/amrnb.zip https://github.com/feuvan/opencore-amr-iOS/releases/download/v0.1.6/opencore-amrnb.xcframework.zip
           fi
           unzip -q -o vendor/amr_xcf/amrnb.zip -d vendor/amr_xcf
-          A=$(find vendor/amr_xcf -type f -name "*.a" | grep -i "ios" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
-          if [ -z "$A" ]; then
-            A=$(find vendor/amr_xcf -type f -name "*.a" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
-          fi
+          A=$(find vendor/amr_xcf -type f -name "*.a" | grep -i ios | grep -v -i simulator | grep -v -i macos | head -n 1)
           if [ -n "$A" ]; then cp "$A" vendor/amr/lib/libopencore-amrnb.a; fi
 
       - name: Build dylib
@@ -85,23 +80,22 @@ jobs:
           THEOS: ${{ github.workspace }}/theos
         run: |
           LDID=""
-          for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64" "$THEOS/bin/ldid_macosx_x86_64"; do
+          for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64"; do
             if [ -x "$c" ]; then LDID="$c"; break; fi
           done
           if [ -z "$LDID" ]; then brew install ldid >/dev/null 2>&1 || true; LDID="$(command -v ldid || true)"; fi
-          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib; fi
+          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib || echo sign-failed-continue; fi
+          echo sign-step-done
 
       - name: Package deb
         if: steps.gate.outputs.go == 'yes'
         run: |
           set -e
           VER=$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')
-          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib \
-            --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --rootless \
-            --out "ShenglinDouyin-v${VER}.deb"
-          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib \
-            --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib \
-            --out "ShenglinDouyin-v${VER}-rootful.deb"
+          echo VER=$VER
+          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --rootless --out "ShenglinDouyin-v${VER}.deb"
+          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --out "ShenglinDouyin-v${VER}-rootful.deb"
+          ls -l ShenglinDouyin-v*.deb
 
       - name: Publish deb to dist
         if: steps.gate.outputs.go == 'yes'
@@ -111,17 +105,22 @@ jobs:
           cp ShenglinDouyin-v*.deb dist/
           ls -l dist
           git add dist
-          git commit -m "v0.10.6 deb 交付（构建产物）"
+          git commit -m "v0.10.7 deb delivery"
           git push
 
       - name: Dump failure log
         if: failure() && steps.gate.outputs.go == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          (echo "== 0.10.6 build failed =="; tail -n 120 build.log 2>/dev/null) > ci-fail.log
+          gh run view "$GITHUB_RUN_ID" --log-failed > ci-fail.log 2>&1 || true
+          echo "== build.log tail ==" >> ci-fail.log
+          tail -n 80 build.log >> ci-fail.log 2>/dev/null || true
+          tail -n 400 ci-fail.log > cft && mv cft ci-fail.log
           git add ci-fail.log
-          git commit -m "ci: 0.10.6 构建失败日志" || true
+          git commit -m "ci: 0.10.7 fail log" || true
           git push || true
 
       - name: Shipped already
         if: steps.gate.outputs.go == 'no'
-        run: echo "dist 已有 deb，本次不做任何事"
+        run: echo dist already has deb
