@@ -1,6 +1,6 @@
 Package: com.taylorchen.shenglindouyin
 Name: 声临·抖音版 (ShenglinDouyin)
-Version: 0.10.5
+Version: 0.10.6
 Architecture: iphoneos-arm64
 Description: 抖音评论区录音转 AI 音色，含悬浮球与设置页。
 Maintainer: CN-TaylorChen

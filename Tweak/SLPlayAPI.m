@@ -201,7 +201,16 @@ static NSDictionary *SLPlayJSON(id obj) {
 }
 
 + (void)prefetchForAwemeIDs:(NSArray<NSString *> *)awemeIDs {
-    if (![self ready] || !awemeIDs.count) return;
+    if (!awemeIDs.count) return;
+    if (![self ready]) {
+        static int sNotReady = 0;
+        if (sNotReady < 3) {
+            sNotReady++;
+            SLLog(@"PLAY| TikHub 未启用（开关 %@ · Key %@），这次只用点赞估算",
+                  [self enabled] ? @"开" : @"关", self.apiKey.length ? @"有" : @"无");
+        }
+        return;
+    }
 
     NSMutableArray<NSString *> *need = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
