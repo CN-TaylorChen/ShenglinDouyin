@@ -111,6 +111,11 @@ static NSDictionary *SLPlayJSON(id obj) {
 
 #pragma mark - 缓存
 
++ (void)clearCache {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kSLPlayCache];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 + (NSNumber *)cachedPlayCountForAwemeID:(NSString *)awemeID {
     if (!awemeID.length) return nil;
     NSDictionary *all = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kSLPlayCache];

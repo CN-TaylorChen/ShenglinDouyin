@@ -114,7 +114,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.10.7"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.10.8"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -665,17 +665,18 @@ static void SLApplySnap(NSDictionary *s) {
         // 接口取回的整数比界面文本精确：抓到的是「1.2万 / 1.3亿」这种近似值时不许覆盖
         NSString *src = SLProfStr([k stringByAppendingString:@".src"]);
         if ([src isEqualToString:@"api"]) {
-            // 接口刚写进来的整数最可信：10 分钟内不许被页面文本（"1.2万" 甚至串成 71）覆盖
-            double at = [SLProfStr([k stringByAppendingString:@".apiAt"]) doubleValue];
-            BOOL fresh = at > 0 && (CFAbsoluteTimeGetCurrent() - at) < 600.0;
-            if (fresh) {
-                SLLog(@"SNAP| 保留接口整数 %@ = %@（忽略快照 %@）", k, SLProfStr(k), v);
-                return;
-            }
-            if ([v rangeOfString:@"万"].location != NSNotFound || [v rangeOfString:@"亿"].location != NSNotFound) {
-                SLLog(@"SNAP| 跳过近似值 %@ = %@（已有接口整数 %@）", k, v, SLProfStr(k));
-                return;
-            }
+            // 0.10.8：接口给的是原始整数，页面文本永远不如它 —— 不再只保 10 分钟，
+            // 有接口值就一直保，免得一次巡检把真数顶成「71」这种短数字。
+            SLLog(@"SNAP| 保留接口整数 %@ = %@（忽略快照 %@）", k, SLProfStr(k), v);
+            return;
+        }
+        // 0.10.8：短数字兜底校验。快照是从整页文本里猜的，偶尔会把粉丝数、评论数
+        // 甚至一个 71 塞进「获赞」（日志里就出现过 873056 → 71）。量级掉一个数量级
+        // 一律当抓错，宁可留着旧值。
+        long long hadN = 0;
+        if (SLProfNumberFromValue(SLProfStr(k), &hadN) && hadN >= 1000 && n * 9 < hadN) {
+            SLLog(@"SNAP| 拒绝可疑小数字 %@（%@ → %@，量级差太多）", k, SLProfStr(k), v);
+            return;
         }
         NSString *had = SLProfStr(k);
         BOOL wasAuto = SLProfIsAuto(k);
@@ -4822,6 +4823,8 @@ static void SLProfUncaught(NSException *e) {
     SLProfWriteCrashMark();
 }
 
+static void SLNetProbe(void);   // 0.10.8 取数通路探测：切后台线程预热，先给原型
+
 void SLProfileStart(void) {
     if (sSLProfStarted) return;
     sSLProfStarted = YES;
@@ -5105,6 +5108,10 @@ void SLProfileStart(void) {
         }
     }];
 
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+        SLNetProbe();
+    });
+
     SLLog(@"PROF| ==== 主页伪装 v%@ · 已挂载 · 快照 %lu 个 ====", SLProfVersion, (unsigned long)SLSnapList().count);
     SLProfStartTicker();       // 0.8s 驻留巡检：不依赖任何一次 viewDidAppear 恰好触发
     // 账号要等我页出现才认得出，晚点再打一行状态，免得开局那行永远是「账号 ?」
@@ -5144,17 +5151,97 @@ void SLProfileSetEnabled(BOOL on) {
 
 // 走抖音自己的网络栈：签名、cookie、common params 全由 App 负责，
 // 我们只提供 sec_user_id / unique_id。拉不到就老老实实说一句，不猜、不造。
-static id SLProfNetService(void) {
-    Class c = objc_getClass("AWENetworkService");
-    if (!c) return nil;
-    for (NSString *selName in @[@"sharedInstance", @"sharedService", @"defaultService", @"defaultManager"]) {
-        SEL sel = NSSelectorFromString(selName);
-        if ([c respondsToSelector:sel]) {
-            id svc = ((id (*)(id, SEL))objc_msgSend)(c, sel);
-            if (svc) return svc;
-        }
+// 0.10.8：取数通路改成「探测」。0.10.7 写死 AWENetworkService，真机日志
+// 直接打「这个版本找不到网络服务」——类根本不在。这里先在几个已知类名里找，
+// 找不到就把全库类表扫一遍：凡是「能拿到单例 + 有 getWithURLString:params:completion:」
+// 的类就接管，并把探测结果写进日志，下一次真机就知道真正该用哪个。
+static id sSLNetSvc = nil;
+static NSString *sSLNetSel = nil;
+static BOOL sSLNetProbed = NO;
+
+static NSArray<NSString *> *SLNetSels(void) {
+    return @[@"getWithURLString:params:completion:",
+             @"getWithURLString:params:completionBlock:",
+             @"getWithURLString:params:completionHandler:",
+             @"getWithURLString:params:callback:",
+             @"getWithURL:params:completion:",
+             @"requestWithURLString:params:completion:",
+             @"requestWithURL:params:completion:",
+             @"getWithPath:params:completion:"];
+}
+
+static id SLNetSingleton(Class c) {
+    for (NSString *n in @[@"sharedInstance", @"sharedService", @"defaultService",
+                          @"sharedManager", @"defaultManager", @"shared", @"service"]) {
+        SEL sel = NSSelectorFromString(n);
+        if (![c respondsToSelector:sel]) continue;
+        id o = ((id (*)(id, SEL))objc_msgSend)(c, sel);
+        if (o) return o;
     }
     return nil;
+}
+
+static void SLNetProbe(void) {
+    if (sSLNetProbed) return;
+    sSLNetProbed = YES;
+
+    // 1) 已知类名先试，代价最小
+    for (NSString *cn in @[@"AWENetworkService", @"AWEHttpService", @"AWEAPIService",
+                           @"AWENetworkManager", @"AWEUserService"]) {
+        Class c = NSClassFromString(cn);
+        if (!c) continue;
+        id svc = SLNetSingleton(c);
+        if (!svc) continue;
+        for (NSString *selName in SLNetSels()) {
+            if (![svc respondsToSelector:NSSelectorFromString(selName)]) continue;
+            sSLNetSvc = svc;
+            sSLNetSel = selName;
+            SLLog(@"PROF| 网络服务：%@ -%@ · 已知类名命中", cn, selName);
+            return;
+        }
+    }
+
+    // 2) 全库探测：名字带 Network / Service / API，且实例上真有取数方法
+    int total = objc_getClassList(NULL, 0);
+    if (total <= 0) { SLLog(@"PROF| 网络服务：类表为空"); return; }
+    Class *classes = (Class *)malloc(sizeof(Class) * (size_t)total);
+    if (!classes) { SLLog(@"PROF| 网络服务：类表分配失败"); return; }
+    total = objc_getClassList(classes, total);
+
+    int logged = 0;
+    for (int i = 0; i < total && !sSLNetSvc; i++) {
+        Class c = classes[i];
+        NSString *cn = NSStringFromClass(c);
+        if (!cn.length || [cn hasPrefix:@"_"]) continue;
+
+        for (NSString *selName in SLNetSels()) {
+            if (!class_getInstanceMethod(c, NSSelectorFromString(selName))) continue;
+            BOOL nameHit = ([cn rangeOfString:@"Network"].location != NSNotFound ||
+                            [cn rangeOfString:@"Service"].location != NSNotFound ||
+                            [cn rangeOfString:@"API"].location != NSNotFound);
+            if (logged < 12) {
+                logged++;
+                SLLog(@"PROF| 网络候选：%@ -%@%@", cn, selName, nameHit ? @"（名字也像）" : @"");
+            }
+            id svc = SLNetSingleton(c);
+            if (!svc) continue;
+            sSLNetSvc = svc;
+            sSLNetSel = selName;
+            SLLog(@"PROF| 网络服务：%@ -%@ · 全库探测命中", cn, selName);
+            break;
+        }
+    }
+    free(classes);
+    if (!sSLNetSvc) SLLog(@"PROF| 网络服务：全库 %d 个类里没找到能用的取数方法", total);
+}
+
+// 发一个 GET；没探测到通路就返回 NO，调用方自己回落
+static BOOL SLNetSend(NSString *url, NSDictionary *params, void (^cb)(id, id)) {
+    SLNetProbe();
+    if (!sSLNetSvc || !sSLNetSel.length) return NO;
+    SEL sel = NSSelectorFromString(sSLNetSel);
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(sSLNetSvc, sel, url, params, cb);
+    return YES;
 }
 
 static NSDictionary *SLProfFindUserDict(id obj, int depth) {
@@ -5245,9 +5332,8 @@ void SLProfileFetchTarget(NSString *input, void (^done)(BOOL ok, NSString *msg))
         return;
     }
 
-    id svc = SLProfNetService();
-    SEL call = NSSelectorFromString(@"getWithURLString:params:completion:");
-    if (!svc || ![svc respondsToSelector:call]) {
+    SLNetProbe();
+    if (!sSLNetSvc) {
         finish(NO, @"这个抖音版本找不到网络服务，先手填资料");
         return;
     }
@@ -5313,15 +5399,14 @@ void SLProfileFetchTarget(NSString *input, void (^done)(BOOL ok, NSString *msg))
         finish(YES, msg);
     };
 
-    ((void (*)(id, SEL, id, id, id))objc_msgSend)(svc, call, url, params, cb);
+    SLNetSend(url, params, cb);
 }
 
 // 0.10.6：只补数字（获赞 / 粉丝 / 关注 / 作品），文本和头像仍用已抓到的那份快照。
 // 走 App 自己的 AWENetworkService —— 签名、cookie、公共参数都由抖音加，不需要额外账号。
 void SLProfPullNumbersFromAPI(NSString *sec, NSString *uid) {
-    id svc = SLProfNetService();
-    SEL call = NSSelectorFromString(@"getWithURLString:params:completion:");
-    if (!svc || ![svc respondsToSelector:call]) {
+    SLNetProbe();
+    if (!sSLNetSvc) {
         SLLog(@"PROF| 接口取数跳过：这个版本找不到网络服务");
         return;
     }
@@ -5365,8 +5450,7 @@ void SLProfPullNumbersFromAPI(NSString *sec, NSString *uid) {
               SLProfStr(SLProfKeyFollower) ?: @"?", SLProfStr(SLProfKeyFollowing) ?: @"?");
     };
 
-    ((void (*)(id, SEL, id, id, id))objc_msgSend)(svc, call,
-        @"https://aweme.snssdk.com/aweme/v1/user/profile/other/", params, cb);
+    SLNetSend(@"https://aweme.snssdk.com/aweme/v1/user/profile/other/", params, cb);
 }
 
 @implementation SLProfileEditorController
@@ -5507,6 +5591,11 @@ static char kSLFetchNoteKey;
 
 - (void)sl_togglePlay:(UISwitch *)sw {
     [SLPlayAPI setEnabled:sw.on];
+    // 0.10.8：开关状态必须留痕 —— 上次真机日志只有「TikHub 未启用（开关 关 · Key 有）」，
+    // 分不清是没拨、还是拨了没落库。这里每次拨动都记一行。
+    SLLog(@"PLAY| 精确播放量开关 → %@（Key %@）", sw.on ? @"开" : @"关",
+          [SLPlayAPI apiKey].length ? @"有" : @"无");
+    if (sw.on) [SLPlayAPI clearCache];
     [AWECAUtils showToast:sw.on ? @"精确播放量已开（失败自动回落）" : @"已关闭，改用点赞估算" duration:1.6];
 }
 

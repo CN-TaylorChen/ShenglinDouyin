@@ -32,97 +32,129 @@
 // v0.4.71：语速/音量改用右侧「数值 + 细轨滑块」，行高仍 44pt、跟开关同一列。
 // v0.4.72：系统 thumb 是 30pt 白圆，配 3pt 细轨太重、看着像浮在线上；
 // 换成自绘 22pt 白圆（0.5pt 发丝描边），轨道照旧压成 3pt。
-// GitHub 仓库入口图标：深色圆底 + 白色 Octocat 剪影（纯 dylib 带不了图片资源）
-static UIImage *SLGitHubIcon(void) {
-    static UIImage *img = nil;
-    if (img) return img;
-    CGFloat d = 22.0;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d, d)];
-    img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef c = ctx.CGContext;
-        CGFloat k = d / 24.0;
-        CGContextScaleCTM(c, k, k);
 
-        // 1) 深色圆底
-        [[UIColor colorWithRed:0x24/255.0 green:0x29/255.0 blue:0x2F/255.0 alpha:1.0] setFill];
-        CGContextFillEllipseInRect(c, CGRectMake(0.5, 0.5, 23.0, 23.0));
+#pragma mark - 页脚：GitHub 入口
 
-        // 2) 白色 Octocat 猫形（GitHub 24x24 mark 的猫轮廓，逐段构建）
-        CGMutablePathRef cat = CGPathCreateMutable();
-        CGPathMoveToPoint(cat, NULL, 8.36, 22.91);
-        CGPathAddCurveToPoint(cat, NULL, 8.94, 23.02, 9.15, 22.66, 9.15, 22.35);
-        CGPathAddCurveToPoint(cat, NULL, 9.15, 22.07, 9.14, 21.33, 9.13, 20.35);
-        CGPathAddCurveToPoint(cat, NULL, 5.93, 21.05, 5.25, 18.81, 5.25, 18.81);
-        CGPathAddCurveToPoint(cat, NULL, 4.72, 17.47, 3.96, 17.11, 3.96, 17.11);
-        CGPathAddCurveToPoint(cat, NULL, 2.91, 16.39, 4.04, 16.41, 4.04, 16.41);
-        CGPathAddCurveToPoint(cat, NULL, 5.20, 16.49, 5.81, 17.61, 5.81, 17.61);
-        CGPathAddCurveToPoint(cat, NULL, 6.84, 19.38, 8.51, 18.87, 9.17, 18.57);
-        CGPathAddCurveToPoint(cat, NULL, 9.27, 17.82, 9.57, 17.31, 9.90, 17.02);
-        CGPathAddCurveToPoint(cat, NULL, 7.35, 16.73, 4.67, 15.74, 4.67, 11.33);
-        CGPathAddCurveToPoint(cat, NULL, 4.67, 10.07, 5.12, 9.04, 5.86, 8.24);
-        CGPathAddCurveToPoint(cat, NULL, 5.74, 7.95, 5.34, 6.78, 5.95, 5.19);
-        CGPathAddCurveToPoint(cat, NULL, 5.95, 5.19, 6.92, 4.88, 9.13, 6.37);
-        CGPathAddCurveToPoint(cat, NULL, 10.09, 6.10, 11.09, 5.97, 12.09, 5.97);
-        CGPathAddCurveToPoint(cat, NULL, 13.09, 5.97, 14.09, 6.10, 15.05, 6.37);
-        CGPathAddCurveToPoint(cat, NULL, 17.25, 4.88, 18.22, 5.19, 18.22, 5.19);
-        CGPathAddCurveToPoint(cat, NULL, 18.83, 6.78, 18.43, 7.95, 18.31, 8.24);
-        CGPathAddCurveToPoint(cat, NULL, 19.05, 9.04, 19.50, 10.07, 19.50, 11.33);
-        CGPathAddCurveToPoint(cat, NULL, 19.50, 15.75, 16.81, 16.73, 14.25, 17.01);
-        CGPathAddCurveToPoint(cat, NULL, 14.67, 17.37, 15.04, 18.07, 15.04, 19.15);
-        CGPathAddCurveToPoint(cat, NULL, 15.04, 20.70, 15.03, 21.95, 15.03, 22.35);
-        CGPathAddCurveToPoint(cat, NULL, 15.03, 22.66, 15.24, 23.03, 15.83, 22.91);
-        CGPathCloseSubpath(cat);
-        CGContextAddPath(c, cat);
-        CGPathRelease(cat);
+// 照声临·虚拟摄像头（ShenglinVcam）那套：GitHub 官方 24×16 的 mark 矢量轮廓，
+// 按目标边长渲染成模板图，颜色跟 tintColor 走，浅色/深色都不用另留资源。
+static UIBezierPath *SLGitHubMarkPath(void) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(8, 0)];
+    [p addCurveToPoint:CGPointMake(0, 8) controlPoint1:CGPointMake(3.58, 0) controlPoint2:CGPointMake(0, 3.58)];
+    [p addCurveToPoint:CGPointMake(5.47, 15.59) controlPoint1:CGPointMake(0, 11.54) controlPoint2:CGPointMake(2.29, 14.53)];
+    [p addCurveToPoint:CGPointMake(6.02, 15.21) controlPoint1:CGPointMake(5.87, 15.66) controlPoint2:CGPointMake(6.02, 15.42)];
+    [p addCurveToPoint:CGPointMake(6.01, 13.72) controlPoint1:CGPointMake(6.02, 15.02) controlPoint2:CGPointMake(6.01, 14.39)];
+    [p addCurveToPoint:CGPointMake(3.32, 12.78) controlPoint1:CGPointMake(4, 14.09) controlPoint2:CGPointMake(3.48, 13.23)];
+    [p addCurveToPoint:CGPointMake(2.5, 11.65) controlPoint1:CGPointMake(3.23, 12.55) controlPoint2:CGPointMake(2.84, 11.84)];
+    [p addCurveToPoint:CGPointMake(2.49, 11.12) controlPoint1:CGPointMake(2.22, 11.5) controlPoint2:CGPointMake(1.82, 11.13)];
+    [p addCurveToPoint:CGPointMake(3.72, 11.94) controlPoint1:CGPointMake(3.12, 11.11) controlPoint2:CGPointMake(3.57, 11.7)];
+    [p addCurveToPoint:CGPointMake(6.05, 12.6) controlPoint1:CGPointMake(4.44, 13.15) controlPoint2:CGPointMake(5.59, 12.81)];
+    [p addCurveToPoint:CGPointMake(6.56, 11.53) controlPoint1:CGPointMake(6.12, 12.08) controlPoint2:CGPointMake(6.33, 11.73)];
+    [p addCurveToPoint:CGPointMake(2.92, 7.58) controlPoint1:CGPointMake(4.78, 11.33) controlPoint2:CGPointMake(2.92, 10.64)];
+    [p addCurveToPoint:CGPointMake(3.74, 5.43) controlPoint1:CGPointMake(2.92, 6.71) controlPoint2:CGPointMake(3.23, 5.99)];
+    [p addCurveToPoint:CGPointMake(3.82, 3.31) controlPoint1:CGPointMake(3.66, 5.23) controlPoint2:CGPointMake(3.38, 4.41)];
+    [p addCurveToPoint:CGPointMake(6.02, 4.13) controlPoint1:CGPointMake(3.82, 3.31) controlPoint2:CGPointMake(4.49, 3.1)];
+    [p addCurveToPoint:CGPointMake(8.02, 3.86) controlPoint1:CGPointMake(6.66, 3.95) controlPoint2:CGPointMake(7.34, 3.86)];
+    [p addCurveToPoint:CGPointMake(10.02, 4.13) controlPoint1:CGPointMake(8.02, 3.86) controlPoint2:CGPointMake(9.38, 3.95)];
+    [p addCurveToPoint:CGPointMake(12.22, 3.31) controlPoint1:CGPointMake(11.55, 3.09) controlPoint2:CGPointMake(12.22, 3.31)];
+    [p addCurveToPoint:CGPointMake(12.3, 5.43) controlPoint1:CGPointMake(12.66, 4.41) controlPoint2:CGPointMake(12.38, 5.23)];
+    [p addCurveToPoint:CGPointMake(13.12, 7.58) controlPoint1:CGPointMake(12.81, 5.99) controlPoint2:CGPointMake(13.12, 6.7)];
+    [p addCurveToPoint:CGPointMake(9.47, 11.53) controlPoint1:CGPointMake(13.12, 10.65) controlPoint2:CGPointMake(11.25, 11.33)];
+    [p addCurveToPoint:CGPointMake(10.01, 13.01) controlPoint1:CGPointMake(9.76, 11.78) controlPoint2:CGPointMake(10.01, 12.26)];
+    [p addCurveToPoint:CGPointMake(10, 15.21) controlPoint1:CGPointMake(10.01, 14.08) controlPoint2:CGPointMake(10, 14.94)];
+    [p addCurveToPoint:CGPointMake(10.55, 15.59) controlPoint1:CGPointMake(10, 15.42) controlPoint2:CGPointMake(10.15, 15.67)];
+    [p addCurveToPoint:CGPointMake(16, 8) controlPoint1:CGPointMake(13.807, 14.491) controlPoint2:CGPointMake(16, 11.437)];
+    [p addCurveToPoint:CGPointMake(8, 0) controlPoint1:CGPointMake(16, 3.58) controlPoint2:CGPointMake(12.42, 0)];
+    [p closePath];
+    return p;
+}
+
+static UIImage *SLGitHubMarkImage(CGFloat side) {
+    static NSMutableDictionary<NSNumber *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    NSNumber *key = @(side);
+    UIImage *hit = cache[key];
+    if (hit) return hit;
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:fmt];
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        UIBezierPath *path = SLGitHubMarkPath();
+        [path applyTransform:CGAffineTransformMakeScale(side / 16.0, side / 16.0)];
         [[UIColor whiteColor] setFill];
-        CGContextFillPath(c);
+        [path fill];
     }];
+    img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    if (img) cache[key] = img;
     return img;
 }
 
-// 设置页页脚用的 Octocat（只有猫形，没有圆底）：白色描出后转成模板图，
-// 颜色交给 tintColor，深色/浅色下都能自动变灰，跟截图里的一致。
-static UIImage *SLGitHubMark(void) {
-    static UIImage *img = nil;
-    if (img) return img;
-    CGFloat d = 18.0;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d, d)];
-    UIImage *base = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef c = ctx.CGContext;
-        CGFloat k = d / 24.0;
-        CGContextScaleCTM(c, k, k);
-        CGMutablePathRef cat = CGPathCreateMutable();
-        CGPathMoveToPoint(cat, NULL, 8.36, 22.91);
-        CGPathAddCurveToPoint(cat, NULL, 8.94, 23.02, 9.15, 22.66, 9.15, 22.35);
-        CGPathAddCurveToPoint(cat, NULL, 9.15, 22.07, 9.14, 21.33, 9.13, 20.35);
-        CGPathAddCurveToPoint(cat, NULL, 5.93, 21.05, 5.25, 18.81, 5.25, 18.81);
-        CGPathAddCurveToPoint(cat, NULL, 4.72, 17.47, 3.96, 17.11, 3.96, 17.11);
-        CGPathAddCurveToPoint(cat, NULL, 2.91, 16.39, 4.04, 16.41, 4.04, 16.41);
-        CGPathAddCurveToPoint(cat, NULL, 5.20, 16.49, 5.81, 17.61, 5.81, 17.61);
-        CGPathAddCurveToPoint(cat, NULL, 6.84, 19.38, 8.51, 18.87, 9.17, 18.57);
-        CGPathAddCurveToPoint(cat, NULL, 9.27, 17.82, 9.57, 17.31, 9.90, 17.02);
-        CGPathAddCurveToPoint(cat, NULL, 7.35, 16.73, 4.67, 15.74, 4.67, 11.33);
-        CGPathAddCurveToPoint(cat, NULL, 4.67, 10.07, 5.12, 9.04, 5.86, 8.24);
-        CGPathAddCurveToPoint(cat, NULL, 5.74, 7.95, 5.34, 6.78, 5.95, 5.19);
-        CGPathAddCurveToPoint(cat, NULL, 5.95, 5.19, 6.92, 4.88, 9.13, 6.37);
-        CGPathAddCurveToPoint(cat, NULL, 10.09, 6.10, 11.09, 5.97, 12.09, 5.97);
-        CGPathAddCurveToPoint(cat, NULL, 13.09, 5.97, 14.09, 6.10, 15.05, 6.37);
-        CGPathAddCurveToPoint(cat, NULL, 17.25, 4.88, 18.22, 5.19, 18.22, 5.19);
-        CGPathAddCurveToPoint(cat, NULL, 18.83, 6.78, 18.43, 7.95, 18.31, 8.24);
-        CGPathAddCurveToPoint(cat, NULL, 19.05, 9.04, 19.50, 10.07, 19.50, 11.33);
-        CGPathAddCurveToPoint(cat, NULL, 19.50, 15.75, 16.81, 16.73, 14.25, 17.01);
-        CGPathAddCurveToPoint(cat, NULL, 14.67, 17.37, 15.04, 18.07, 15.04, 19.15);
-        CGPathAddCurveToPoint(cat, NULL, 15.04, 20.70, 15.03, 21.95, 15.03, 22.35);
-        CGPathAddCurveToPoint(cat, NULL, 15.03, 22.66, 15.24, 23.03, 15.83, 22.91);
-        CGPathCloseSubpath(cat);
-        CGContextAddPath(c, cat);
-        CGPathRelease(cat);
-        [[UIColor whiteColor] setFill];
-        CGContextFillPath(c);
-    }];
-    img = [base imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    return img;
+// 表尾那一行：图标 + 「GitHub」，整行可点。不用 UIButton ——
+// 它的 imageEdgeInsets 各版本对标题的摆放不一致，13pt 小字下容易偏半像素。
+@interface SLFooterLink : UIControl
+@end
+
+@implementation SLFooterLink {
+    UIImageView *_icon;
+    UILabel *_text;
 }
+
+- (instancetype)initWithTarget:(id)target action:(SEL)action {
+    self = [super initWithFrame:CGRectZero];
+    if (!self) return nil;
+
+    self.backgroundColor = [UIColor clearColor];
+
+    CGFloat side = 16.0;
+    _icon = [[UIImageView alloc] initWithImage:SLGitHubMarkImage(side)];
+    _icon.frame = CGRectMake(0, 0, side, side);
+    _icon.contentMode = UIViewContentModeScaleAspectFit;
+    _icon.tintColor = [UIColor secondaryLabelColor];
+    _icon.userInteractionEnabled = NO;
+    [self addSubview:_icon];
+
+    _text = [[UILabel alloc] initWithFrame:CGRectZero];
+    _text.text = @"GitHub";
+    _text.font = [UIFont systemFontOfSize:13];
+    _text.textColor = [UIColor secondaryLabelColor];
+    _text.userInteractionEnabled = NO;
+    [_text sizeToFit];
+    [self addSubview:_text];
+
+    [self addTarget:target action:action forControlEvents:UIControlEventTouchUpInside];
+    [self addTarget:self action:@selector(sl_dim)
+   forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [self addTarget:self action:@selector(sl_undim)
+   forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside
+                  | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitLink;
+    self.accessibilityLabel = @"GitHub";
+    self.accessibilityHint = @"在浏览器中打开作者主页";
+    return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat gap = 6.0;
+    CGFloat iconW = CGRectGetWidth(_icon.frame);
+    CGFloat textW = CGRectGetWidth(_text.frame);
+    CGFloat total = iconW + gap + textW;
+    CGFloat x = floor((CGRectGetWidth(self.bounds) - total) / 2.0);
+    CGFloat cy = CGRectGetHeight(self.bounds) / 2.0;
+    _icon.center = CGPointMake(x + iconW / 2.0, cy);
+    _text.center = CGPointMake(x + iconW + gap + textW / 2.0, cy);
+}
+
+- (void)sl_dim   { self.alpha = 0.45; }
+- (void)sl_undim { self.alpha = 1.0; }
+
+@end
 
 static UIImage *SLThinSliderThumb(void) {
     static UIImage *img = nil;
@@ -162,7 +194,7 @@ static UIImage *SLThinSliderThumb(void) {
 
 #define kSLEnabledKey @"SLEnhanceEnabled"
 // 与 control 的 Version 保持一致（0.5.0）。原来写死 1.0.0，设置页标题栏一直显示旧号。
-#define SLVersion @"0.10.7"
+#define SLVersion @"0.10.8"
 
 // v0.4.52：单元格玻璃色搬到 SLGlass（全站二级页共用同一个数），这里不再重复定义。
 
@@ -304,8 +336,7 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     self.navigationItem.rightBarButtonItem = SLPillBarItem(@"完成", self, @selector(sl_close));
     // 表格自身透明，让浮窗底层的毛玻璃透上来
     SLApplyGlassTable(self.tableView);
-    // 页脚：居中的 Octocat + 「GitHub」，点了去作者主页（头像剪影在设置页里也见过）
-    self.tableView.tableFooterView = [self sl_githubFooter];
+    [self sl_installFooter];
     self.tableView.estimatedSectionFooterHeight = 28;
     self.tableView.estimatedSectionHeaderHeight = 26;
     // v0.4.52.2：删掉顶部说明（tableHeaderView），首个分组直接跟标题栏
@@ -323,57 +354,31 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     SLCloseHostingPanel(self);
 }
 
-// 页脚：一行小灰字 + 图标，居中贴在表格最底下
-- (UIView *)sl_githubFooter {
-    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 76)];
-    box.backgroundColor = [UIColor clearColor];
+// 表尾 = 一整块可点的 GitHub 入口，高度 60（上留 20、图标 16、下留 24）
+- (void)sl_installFooter {
+    SLFooterLink *link = [[SLFooterLink alloc] initWithTarget:self action:@selector(sl_openGitHubProfile)];
+    link.frame = CGRectMake(0, 0, CGRectGetWidth(self.tableView.bounds), 60.0);
+    link.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.tableView.tableFooterView = link;
+}
 
-    // 不用 UIButton 的 imageEdgeInsets / titleEdgeInsets（iOS 15 起标了 deprecated，
-    // 这个工程开着 -Werror，直接编译不过）。改成 UIControl + 横向 StackView：图标和文字
-    // 间距用 spacing 控制，颜色用动态的 secondaryLabelColor，深浅色自动跟着变。
-    UIControl *hit = [[UIControl alloc] initWithFrame:CGRectZero];
-    hit.translatesAutoresizingMaskIntoConstraints = NO;
-    [hit addTarget:self action:@selector(sl_openGitHubProfile) forControlEvents:UIControlEventTouchUpInside];
-
-    UIImageView *icon = [[UIImageView alloc] initWithImage:SLGitHubMark()];
-    icon.translatesAutoresizingMaskIntoConstraints = NO;
-    icon.contentMode = UIViewContentModeScaleAspectFit;
-    icon.tintColor = [UIColor secondaryLabelColor];
-
-    UILabel *text = [[UILabel alloc] initWithFrame:CGRectZero];
-    text.translatesAutoresizingMaskIntoConstraints = NO;
-    text.text = @"GitHub";
-    text.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    text.textColor = [UIColor secondaryLabelColor];
-
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[icon, text]];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    row.axis = UILayoutConstraintAxisHorizontal;
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 6.0;
-    row.userInteractionEnabled = NO;
-    [hit addSubview:row];
-    [box addSubview:hit];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [hit.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
-        [hit.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
-        [hit.heightAnchor constraintEqualToConstant:36.0],
-        [row.centerXAnchor constraintEqualToAnchor:hit.centerXAnchor],
-        [row.centerYAnchor constraintEqualToAnchor:hit.centerYAnchor],
-        [row.leadingAnchor constraintEqualToAnchor:hit.leadingAnchor constant:8.0],
-        [row.trailingAnchor constraintEqualToAnchor:hit.trailingAnchor constant:-8.0],
-        [icon.widthAnchor constraintEqualToConstant:18.0],
-        [icon.heightAnchor constraintEqualToConstant:18.0],
-    ]];
-    return box;
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    // 横屏 / 分栏时表格变宽，表尾不会自己跟，手动补宽
+    UIView *footer = self.tableView.tableFooterView;
+    CGFloat w = CGRectGetWidth(self.tableView.bounds);
+    if (footer && fabs(CGRectGetWidth(footer.frame) - w) > 0.5) {
+        CGRect r = footer.frame;
+        r.size.width = w;
+        footer.frame = r;
+        [footer setNeedsLayout];
+    }
 }
 
 - (void)sl_openGitHubProfile {
     NSURL *url = [NSURL URLWithString:@"https://github.com/CN-TaylorChen"];
-    if (url && [[UIApplication sharedApplication] canOpenURL:url]) {
-        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-    }
+    if (!url) return;
+    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -394,7 +399,7 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     // 音色与合成：评论开关 + 私聊开关 + 引擎 + 音色 + 情绪 + 语速 + 音量 + 音调 + 文本转语音 + 语音包
     if (section == 0) return 10;
     if (section == 1) return 1;   // 主页外观：主页伪装
-    if (section == 2) return 5;   // 其它：悬浮球图标 + API 凭证 + 全量备份 + GitHub 仓库 + 运行日志
+    if (section == 2) return 4;   // 其它：悬浮球图标 + API 凭证 + 全量备份 + 运行日志
     return 0;
 }
 
@@ -577,13 +582,6 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
-        if (ip.row == 3) {
-            cell.textLabel.text = @"GitHub 仓库";
-            cell.detailTextLabel.text = @"CN-TaylorChen";
-            cell.imageView.image = SLGitHubIcon();
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            return cell;
-        }
         cell.textLabel.text = @"运行日志";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
@@ -646,13 +644,6 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
         }
         if (ip.row == 2) {                                  // 全量备份
             [self.navigationController pushViewController:[[SLBackupPanelController alloc] init] animated:YES];
-            return;
-        }
-        if (ip.row == 3) {                                  // GitHub 仓库
-            NSURL *url = [NSURL URLWithString:@"https://github.com/CN-TaylorChen/ShenglinDouyin"];
-            if ([[UIApplication sharedApplication] canOpenURL:url]) {
-                [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-            }
             return;
         }
         SLLogViewController *vc = [[SLLogViewController alloc] init];   // 运行日志

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -14,30 +14,23 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Fetch latest sources 0.10.8b
-        run: |
-          set -e
-          curl -sSL -o Tweak/SLProfile.m "https://aka.doubaocdn.com/s/bHdIlsUvKI"
-          curl -sSL -o Tweak/SLSettingsPanel.m "https://aka.doubaocdn.com/s/BrYL27PnJz"
-          curl -sSL -o Tweak/SLPlayAPI.m "https://aka.doubaocdn.com/s/4fkcJPqLCV"
-          curl -sSL -o Tweak/SLPlayAPI.h "https://aka.doubaocdn.com/s/3QlNWknXWh"
-          curl -sSL -o control "https://aka.doubaocdn.com/s/k22i23GhWc"
-          wc -c Tweak/SLProfile.m Tweak/SLPlayAPI.m control
-      - name: Precheck
+
+      - name: Precheck (lint, fails fast before downloading Theos)
         run: python3 precheck.py --skip-version
+
       - name: Cache AMR-NB xcframework
         uses: actions/cache@v4
         with:
           path: vendor/amr_xcf
           key: amrnb-xcframework-v0.1.6
+
       - name: Set up Theos
         uses: Randomblock1/theos-action@v1
         with:
           theos-sdks: 'https://github.com/theos/sdks'
           theos-sdks-branch: 'master'
-      - name: Fetch AMR-NB encoder
+
+      - name: Fetch AMR-NB encoder (opencore-amrnb)
         run: |
           set -e
           mkdir -p vendor/amr/lib vendor/amr_xcf
@@ -46,12 +39,21 @@ jobs:
               https://github.com/feuvan/opencore-amr-iOS/releases/download/v0.1.6/opencore-amrnb.xcframework.zip
           fi
           unzip -q -o vendor/amr_xcf/amrnb.zip -d vendor/amr_xcf
+          # 只取 iOS(真机) 那一份：排除 simulator / macos / catalyst
           A=$(find vendor/amr_xcf -type f \( -name "*.a" -o -name "libopencore-amrnb" \) \
               | grep -i "ios" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
           if [ -z "$A" ]; then
             A=$(find vendor/amr_xcf -type f -name "*.a" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
           fi
-          if [ -n "$A" ]; then cp "$A" vendor/amr/lib/libopencore-amrnb.a; fi
+          if [ -n "$A" ]; then
+            cp "$A" vendor/amr/lib/libopencore-amrnb.a
+            echo "AMR lib: $A"
+            lipo -info vendor/amr/lib/libopencore-amrnb.a || true
+          else
+            echo "AMR lib not found (will send raw audio)"
+          fi
+          ls -la vendor/amr/lib || true
+
       - name: Build dylib
         env:
           THEOS: ${{ github.workspace }}/theos
@@ -64,18 +66,36 @@ jobs:
             grep -n -E "error:|fatal error|undefined" /tmp/build.log | head -n 25 | sed 's/^/::error::/' || true
             exit 1
           fi
-      - name: Sign dylib
+
+      - name: Sign dylib (ldid)
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
+          set -e
           LDID=""
-          for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64" "$HOME/theos/bin/ldid"; do
+          for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64" \
+                   "$THEOS/bin/ldid_macosx_x86_64" \
+                   "$HOME/theos/bin/ldid" "$HOME/theos/bin/ldid_macosx_arm64"; do
             if [ -x "$c" ]; then LDID="$c"; break; fi
           done
-          if [ -z "$LDID" ]; then brew install ldid || true; LDID="$(command -v ldid || true)"; fi
-          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib || true; fi
-          echo "sign done"
-      - name: Package deb
+          if [ -z "$LDID" ]; then
+            if command -v ldid >/dev/null 2>&1; then
+              LDID="$(command -v ldid)"
+            else
+              brew install ldid || true
+              LDID="$(command -v ldid || true)"
+            fi
+          fi
+          if [ -z "$LDID" ]; then
+            echo "ldid not available, shipping unsigned dylib"
+            exit 0
+          fi
+          echo "using $LDID"
+          "$LDID" -S ShenglinDouyin.dylib
+          echo "--- codesign ---"
+          codesign -dv ShenglinDouyin.dylib 2>&1 | head -8 || true
+
+      - name: Package deb (rootless + rootful)
         run: |
           set -e
           VER=$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')
@@ -90,13 +110,20 @@ jobs:
             --dylib-name ShenglinDouyin.dylib \
             --out "dist/ShenglinDouyin-v${VER}-rootful.deb"
           ls -la dist
-      - name: Commit deb
-        run: |
-          git config user.name "Mrs.Taylor"
-          git config user.email "58867752+CN-TaylorChen@users.noreply.github.com"
-          git add -f dist/*.deb Tweak/SLProfile.m Tweak/SLSettingsPanel.m Tweak/SLPlayAPI.m Tweak/SLPlayAPI.h control || true
-          git commit -m "build: 0.10.8 deb" || true
-          git push origin HEAD:main || echo "PUSH FAILED"
+
+      - name: Resolve artifact name (声临-v<版本>)
+        id: art
+        run: echo "name=ShenglinDouyin-v$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.art.outputs.name }}
+          path: |
+            ShenglinDouyin.dylib
+            ShenglinDouyin.plist
+            dist/ShenglinDouyin-v*.deb
+
       - name: Dump log on failure
         if: failure()
         run: |

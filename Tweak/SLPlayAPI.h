@@ -26,6 +26,9 @@ extern NSString *const SLPlayCacheDidUpdateNotification;
 /// 开关开着且 Key 非空，才允许发请求。
 + (BOOL)ready;
 
+/// 清掉全部缓存（换了 Key 或刚打开开关时用，避免一直拿旧估算值顶着）。
++ (void)clearCache;
+
 /// 缓存命中返回播放量；没命中 / 过期返回 nil。24 小时有效。
 + (nullable NSNumber *)cachedPlayCountForAwemeID:(nullable NSString *)awemeID;
 
