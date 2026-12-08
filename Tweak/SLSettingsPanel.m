@@ -80,6 +80,50 @@ static UIImage *SLGitHubIcon(void) {
     return img;
 }
 
+// 设置页页脚用的 Octocat（只有猫形，没有圆底）：白色描出后转成模板图，
+// 颜色交给 tintColor，深色/浅色下都能自动变灰，跟截图里的一致。
+static UIImage *SLGitHubMark(void) {
+    static UIImage *img = nil;
+    if (img) return img;
+    CGFloat d = 18.0;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d, d)];
+    UIImage *base = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        CGFloat k = d / 24.0;
+        CGContextScaleCTM(c, k, k);
+        CGMutablePathRef cat = CGPathCreateMutable();
+        CGPathMoveToPoint(cat, NULL, 8.36, 22.91);
+        CGPathAddCurveToPoint(cat, NULL, 8.94, 23.02, 9.15, 22.66, 9.15, 22.35);
+        CGPathAddCurveToPoint(cat, NULL, 9.15, 22.07, 9.14, 21.33, 9.13, 20.35);
+        CGPathAddCurveToPoint(cat, NULL, 5.93, 21.05, 5.25, 18.81, 5.25, 18.81);
+        CGPathAddCurveToPoint(cat, NULL, 4.72, 17.47, 3.96, 17.11, 3.96, 17.11);
+        CGPathAddCurveToPoint(cat, NULL, 2.91, 16.39, 4.04, 16.41, 4.04, 16.41);
+        CGPathAddCurveToPoint(cat, NULL, 5.20, 16.49, 5.81, 17.61, 5.81, 17.61);
+        CGPathAddCurveToPoint(cat, NULL, 6.84, 19.38, 8.51, 18.87, 9.17, 18.57);
+        CGPathAddCurveToPoint(cat, NULL, 9.27, 17.82, 9.57, 17.31, 9.90, 17.02);
+        CGPathAddCurveToPoint(cat, NULL, 7.35, 16.73, 4.67, 15.74, 4.67, 11.33);
+        CGPathAddCurveToPoint(cat, NULL, 4.67, 10.07, 5.12, 9.04, 5.86, 8.24);
+        CGPathAddCurveToPoint(cat, NULL, 5.74, 7.95, 5.34, 6.78, 5.95, 5.19);
+        CGPathAddCurveToPoint(cat, NULL, 5.95, 5.19, 6.92, 4.88, 9.13, 6.37);
+        CGPathAddCurveToPoint(cat, NULL, 10.09, 6.10, 11.09, 5.97, 12.09, 5.97);
+        CGPathAddCurveToPoint(cat, NULL, 13.09, 5.97, 14.09, 6.10, 15.05, 6.37);
+        CGPathAddCurveToPoint(cat, NULL, 17.25, 4.88, 18.22, 5.19, 18.22, 5.19);
+        CGPathAddCurveToPoint(cat, NULL, 18.83, 6.78, 18.43, 7.95, 18.31, 8.24);
+        CGPathAddCurveToPoint(cat, NULL, 19.05, 9.04, 19.50, 10.07, 19.50, 11.33);
+        CGPathAddCurveToPoint(cat, NULL, 19.50, 15.75, 16.81, 16.73, 14.25, 17.01);
+        CGPathAddCurveToPoint(cat, NULL, 14.67, 17.37, 15.04, 18.07, 15.04, 19.15);
+        CGPathAddCurveToPoint(cat, NULL, 15.04, 20.70, 15.03, 21.95, 15.03, 22.35);
+        CGPathAddCurveToPoint(cat, NULL, 15.03, 22.66, 15.24, 23.03, 15.83, 22.91);
+        CGPathCloseSubpath(cat);
+        CGContextAddPath(c, cat);
+        CGPathRelease(cat);
+        [[UIColor whiteColor] setFill];
+        CGContextFillPath(c);
+    }];
+    img = [base imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    return img;
+}
+
 static UIImage *SLThinSliderThumb(void) {
     static UIImage *img = nil;
     if (img) return img;
@@ -118,7 +162,7 @@ static UIImage *SLThinSliderThumb(void) {
 
 #define kSLEnabledKey @"SLEnhanceEnabled"
 // 与 control 的 Version 保持一致（0.5.0）。原来写死 1.0.0，设置页标题栏一直显示旧号。
-#define SLVersion @"0.10.5"
+#define SLVersion @"0.10.7"
 
 // v0.4.52：单元格玻璃色搬到 SLGlass（全站二级页共用同一个数），这里不再重复定义。
 
@@ -260,6 +304,8 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     self.navigationItem.rightBarButtonItem = SLPillBarItem(@"完成", self, @selector(sl_close));
     // 表格自身透明，让浮窗底层的毛玻璃透上来
     SLApplyGlassTable(self.tableView);
+    // 页脚：居中的 Octocat + 「GitHub」，点了去作者主页（头像剪影在设置页里也见过）
+    self.tableView.tableFooterView = [self sl_githubFooter];
     self.tableView.estimatedSectionFooterHeight = 28;
     self.tableView.estimatedSectionHeaderHeight = 26;
     // v0.4.52.2：删掉顶部说明（tableHeaderView），首个分组直接跟标题栏
@@ -275,6 +321,41 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
 - (void)sl_close {
     // v0.4.52：设置页跑在浮窗里（子控制器），直接 dismiss 自己不会关窗
     SLCloseHostingPanel(self);
+}
+
+// 页脚：一行小灰字 + 图标，居中贴在表格最底下
+- (UIView *)sl_githubFooter {
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 76)];
+    box.backgroundColor = [UIColor clearColor];
+
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b setImage:SLGitHubMark() forState:UIControlStateNormal];
+    [b setTitle:@"GitHub" forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    b.tintColor = [UIColor secondaryLabelColor];
+    [b setTitleColor:[UIColor secondaryLabelColor] forState:UIControlStateNormal];
+    [b setTitleColor:[[UIColor secondaryLabelColor] colorWithAlphaComponent:0.55]
+              forState:UIControlStateHighlighted];
+    b.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);   // 图标和文字留 6pt
+    b.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
+    b.contentEdgeInsets = UIEdgeInsetsMake(0, 4, 0, 4);
+    [b addTarget:self action:@selector(sl_openGitHubProfile) forControlEvents:UIControlEventTouchUpInside];
+    [box addSubview:b];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [b.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
+        [b.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
+        [b.heightAnchor constraintEqualToConstant:32.0],
+    ]];
+    return box;
+}
+
+- (void)sl_openGitHubProfile {
+    NSURL *url = [NSURL URLWithString:@"https://github.com/CN-TaylorChen"];
+    if (url && [[UIApplication sharedApplication] canOpenURL:url]) {
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
