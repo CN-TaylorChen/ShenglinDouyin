@@ -1,0 +1,26 @@
+name: apply-fix
+
+on:
+  push:
+    paths:
+      - .github/workflows/apply-fix.yml
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply
+        run: |
+          set -e
+          curl -fsSL "https://aka.doubaocdn.com/s/Fc87wuYz6l?t=$(date +%s)" -o /tmp/f.patch
+          git apply --check /tmp/f.patch
+          git apply /tmp/f.patch
+          git config user.name "shenglin-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add Tweak/SLProfile.m
+          git commit -m "fix(build): SLProfFirstURL 重名 -> SLProfDictURL"
+          git push
