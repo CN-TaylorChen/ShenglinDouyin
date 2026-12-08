@@ -81,22 +81,19 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
-          set -x
-          ls -l ShenglinDouyin.dylib || true
           LDID=""
           for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64"; do
             if [ -x "$c" ]; then LDID="$c"; break; fi
           done
           if [ -z "$LDID" ]; then brew install ldid >/dev/null 2>&1 || true; LDID="$(command -v ldid || true)"; fi
-          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib || echo sign-failed-continue; fi
+          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib || echo sign-skip; fi
 
       - name: Package deb
         if: steps.gate.outputs.go == 'yes'
         run: |
-          set -ex
+          set -e
           VER=$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')
           echo VER=$VER
-          ls -l make_deb.py ShenglinDouyin.plist ShenglinDouyin.dylib
           python3 make_deb.py --control control --dylib ShenglinDouyin.dylib --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --rootless --out "ShenglinDouyin-v${VER}.deb"
           python3 make_deb.py --control control --dylib ShenglinDouyin.dylib --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --out "ShenglinDouyin-v${VER}-rootful.deb"
           ls -l ShenglinDouyin-v*.deb
@@ -108,8 +105,10 @@ jobs:
           mkdir -p dist
           cp ShenglinDouyin-v*.deb dist/
           ls -l dist
-          git add dist
+          git add -f dist/*.deb
+          git status --short
           git commit -m "v0.10.7 deb delivery"
+          git pull --rebase origin main || true
           git push
 
       - name: Dump failure log
