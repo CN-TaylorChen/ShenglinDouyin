@@ -13,10 +13,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Fetch latest sources 0.10.8
+      - name: Fetch latest sources 0.10.8b
         run: |
           set -e
-          curl -sSL -o Tweak/SLProfile.m "https://aka.doubaocdn.com/s/FA6dATUC37"
+          curl -sSL -o Tweak/SLProfile.m "https://aka.doubaocdn.com/s/bHdIlsUvKI"
           curl -sSL -o Tweak/SLSettingsPanel.m "https://aka.doubaocdn.com/s/BrYL27PnJz"
           curl -sSL -o Tweak/SLPlayAPI.m "https://aka.doubaocdn.com/s/4fkcJPqLCV"
           curl -sSL -o Tweak/SLPlayAPI.h "https://aka.doubaocdn.com/s/3QlNWknXWh"
