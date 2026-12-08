@@ -5,9 +5,6 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: macos-latest
@@ -16,9 +13,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Precheck (lint, fails fast before downloading Theos)
-        run: |
-          set -o pipefail
-          python3 precheck.py --skip-version 2>&1 | tee build.log
+        run: python3 precheck.py --skip-version
 
       - name: Cache AMR-NB xcframework
         uses: actions/cache@v4
@@ -34,7 +29,7 @@ jobs:
 
       - name: Fetch AMR-NB encoder (opencore-amrnb)
         run: |
-          set -eo pipefail
+          set -e
           mkdir -p vendor/amr/lib vendor/amr_xcf
           if [ ! -f vendor/amr_xcf/amrnb.zip ]; then
             curl -sSL -o vendor/amr_xcf/amrnb.zip \
@@ -60,18 +55,7 @@ jobs:
       - name: Build dylib
         env:
           THEOS: ${{ github.workspace }}/theos
-        run: |
-          set -o pipefail
-          make 2>&1 | tee -a build.log
-
-      - name: Publish build log on failure
-        if: failure()
-        run: |
-          git config user.name "shenglin-bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add -f build.log || true
-          git commit -m "ci: build log $(date -u +%FT%TZ)" || true
-          git push || true
+        run: make
 
       - name: Sign dylib (ldid)
         env:
@@ -116,9 +100,7 @@ jobs:
 
       - name: Resolve artifact name (声临-v<版本>)
         id: art
-        run: |
-          echo "name=ShenglinDouyin-v$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')" >> "$GITHUB_OUTPUT"
-          echo "ver=v$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')" >> "$GITHUB_OUTPUT"
+        run: echo "name=ShenglinDouyin-v$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')" >> "$GITHUB_OUTPUT"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -128,12 +110,3 @@ jobs:
             ShenglinDouyin.dylib
             ShenglinDouyin.plist
             ShenglinDouyin-v*.deb
-
-      - name: Publish release (公开可下载)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.art.outputs.ver }}
-          name: 声临·抖音版 ${{ steps.art.outputs.ver }}
-          body: CI 构建产物（rootless + rootful deb）
-          files: ShenglinDouyin-v*.deb
-          fail_on_unmatched_files: false
