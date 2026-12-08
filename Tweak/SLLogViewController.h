@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-// 插件内日志查看页（读 /var/mobile/Documents/ShenglinDouyin/slmomo.log 尾部）
+// 插件内日志查看页（读 /var/mobile/Documents/ShenglinDouyin/shenglin.log 尾部）
 @interface SLLogViewController : UIViewController
 @end
 

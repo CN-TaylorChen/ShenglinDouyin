@@ -107,14 +107,13 @@
 #import "SLLog.h"
 #import "SLGlass.h"
 #import "AWECAUtils.h"
-#import "SLPlayAPI.h"
 
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.10.4"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.10.5"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -416,8 +415,8 @@ static BOOL SLProfNumber(NSString *key, long long *out) {
 //
 // 走不了「解析链接去联网抓」这条路（那需要 X-Gorgon 签名 / 自建服务端），
 // 但完全可以换个方向：你点开谁的主页，谁的资料就已经完整躺在内存里了。
-// 所以在别人主页（kind == -1）期间，顺手把字段抄下来落盘成「快照」，
-// 设置页点一下、或者在对方主页按 JOKER，就能整套套到自己头上。
+// 所以在别人主页（kind == -1）期间，顺手把字段读取下来落盘成「快照」，
+// 设置页点一下、或者在对方主页按「伪装主页」，就能整套套到自己头上。
 //
 // v0.8.6 修的四个坑：
 //   1) 同一字段原来「只记第一次读到的值」。而列表页传进详情页的 model 数字全是 0，
@@ -661,13 +660,6 @@ static void SLApplySnap(NSDictionary *s) {
     void (^putNum)(NSString *, NSString *) = ^(NSString *v, NSString *k) {
         long long n = 0;
         if (!SLProfNumberFromValue(v, &n) || n <= 0) return;
-        // 接口取回的整数比界面文本精确：抓到的是「1.2万 / 1.3亿」这种近似值时不许覆盖
-        NSString *src = SLProfStr([k stringByAppendingString:@".src"]);
-        if ([src isEqualToString:@"api"] &&
-            ([v rangeOfString:@"万"].location != NSNotFound || [v rangeOfString:@"亿"].location != NSNotFound)) {
-            SLLog(@"SNAP| 跳过近似值 %@ = %@（已有接口整数 %@）", k, v, SLProfStr(k));
-            return;
-        }
         NSString *had = SLProfStr(k);
         BOOL wasAuto = SLProfIsAuto(k);
         if (had.length && ![had isEqualToString:v]) {
@@ -2592,95 +2584,57 @@ static void SLProfHookStatsPlayAll(void) {
 }
 
 // 作品列表回来时：补挂 + 字典版本就地改
-// 0.10.4：把「写一条播放量」抽成一个函数，模型 / 字典两种形态都走这里。
-static void SLProfWritePlay(id stats, long long want) {
-    if (!stats || want <= 0) return;
-    if ([stats isKindOfClass:[NSMutableDictionary class]]) {
-        @try { [(NSMutableDictionary *)stats setObject:@(want) forKey:@"play_count"]; }
-        @catch (__unused NSException *e) {}
-        return;
-    }
-    @try { [stats setValue:@(want) forKey:@"playCount"]; }
-    @catch (__unused NSException *e) {}
-    @try {
-        if ([stats respondsToSelector:NSSelectorFromString(@"setPlayCountStr:")])
-            [stats setValue:SLProfFormatCount(want) forKey:@"playCountStr"];
-    } @catch (__unused NSException *e) {}
-}
-
-static NSString *SLProfAwemeIDOfModel(id model) {
-    if (!model) return nil;
-    id aid = SLProfCallObj(model, @"awemeID");
-    if (![aid isKindOfClass:[NSString class]]) aid = SLProfCallObj(model, @"awemeId");
-    if (![aid isKindOfClass:[NSString class]]) {
-        id inner = SLProfCallObj(model, @"awemeModel");
-        aid = inner ? SLProfCallObj(inner, @"awemeID") : nil;
-    }
-    return [aid isKindOfClass:[NSString class]] ? (NSString *)aid : nil;
-}
-
-// 格子配置时再核对一次：TikHub 的值比列表晚到，首屏没赶上，滚动重配时要补上。
-static void (*o_cellConfig)(id, SEL, NSInteger, id);
-static void h_cellConfig(id self, SEL _cmd, NSInteger idx, id model) {
-    if (SLProfPlaySpoofOn() && [SLPlayAPI ready]) {
-        NSString *aid = SLProfAwemeIDOfModel(model);
-        NSNumber *real = aid ? [SLPlayAPI cachedPlayCountForAwemeID:aid] : nil;
-        if (real) {
-            id stats = SLProfCallObj(model, @"statistics") ?: SLProfCallObj(model, @"stats");
-            long long cur = SLProfStatsNum(stats, @"playCount");
-            if (cur <= 0) cur = SLProfStatsNum(stats, @"play_count");
-            if (cur <= 0 && real.longLongValue > 0) SLProfWritePlay(stats, real.longLongValue);
-        }
-    }
-    if (o_cellConfig) o_cellConfig(self, _cmd, idx, model);
-}
-
 static void SLProfSpoofPlayInList(id ds) {
     if (![ds isKindOfClass:[NSArray class]]) return;
     NSArray *arr = (NSArray *)ds;
     if (!arr.count) return;
     // 0.9.14：上限从 60 放到 300 —— 翻到第二页以后的作品也要写，不能只照顾首屏
     NSUInteger n = MIN(arr.count, (NSUInteger)300);
-    NSMutableArray *needIDs = [NSMutableArray array];
     for (NSUInteger i = 0; i < n; i++) {
         id item = arr[i];
         id stats = SLProfCallObj(item, @"statistics");
         if (!stats) stats = SLProfCallObj(item, @"stats");
         if (!stats) continue;
-        NSString *aid = SLProfAwemeIDOfModel(item);
         // 把「这条统计属于哪条作品」记下来：点赞为 0 时按 awemeID 散列，数字才稳定
-        if (aid.length) {
-            objc_setAssociatedObject(stats, &kSLStatsAwemeKey, aid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            [needIDs addObject:aid];
+        {
+            id aid = SLProfCallObj(item, @"awemeID");
+            if (![aid isKindOfClass:[NSString class]]) aid = SLProfCallObj(item, @"awemeId");
+            if ([aid isKindOfClass:[NSString class]] && [(NSString *)aid length])
+                objc_setAssociatedObject(stats, &kSLStatsAwemeKey, aid, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         SLProfHookStatsPlayObject(stats);
         if (!SLProfPlaySpoofOn()) continue;
-
-        NSNumber *real = aid.length ? [SLPlayAPI cachedPlayCountForAwemeID:aid] : nil;
         if ([stats isKindOfClass:[NSMutableDictionary class]]) {
             long long cur = SLProfStatsNum(stats, @"play_count");
-            long long want = real ? real.longLongValue : SLProfFakePlayFor(stats, cur);
-            if (want > cur) SLProfWritePlay(stats, want);
+            long long want = SLProfFakePlayFor(stats, cur);
+            if (want > cur) {
+                @try { [(NSMutableDictionary *)stats setObject:@(want) forKey:@"play_count"]; }
+                @catch (__unused NSException *e) {}
+            }
         } else {
             // 模型版本：光挂 getter 不够 —— 39.9.0 的封面不读 playCount，读的是解析时就
             // 算好的那份。这里直接把值写进对象，cell 配的时候就是新数字了。
             long long cur = SLProfStatsNum(stats, @"playCount");
             if (cur <= 0) cur = SLProfStatsNum(stats, @"play_count");
             if (cur <= 0) {
-                long long want = real ? real.longLongValue : SLProfFakePlayFor(stats, cur);
-                SLProfWritePlay(stats, want);
+                long long want = SLProfFakePlayFor(stats, cur);
+                BOOL ok = NO;
+                @try { [stats setValue:@(want) forKey:@"playCount"]; ok = YES; }
+                @catch (__unused NSException *e) {}
+                @try {
+                    if ([stats respondsToSelector:NSSelectorFromString(@"setPlayCountStr:")])
+                        [stats setValue:SLProfFormatCount(want) forKey:@"playCountStr"];
+                } @catch (__unused NSException *e) {}
                 static int sWriteN = 0;
                 if (sWriteN < 8) {
                     sWriteN++;
                     long long after = SLProfStatsNum(stats, @"playCount");
-                    SLLog(@"PLAY| 已把播放写成 %lld（%@ · 读回 %lld）",
-                          want, real ? @"TikHub 真值" : @"点赞估算", after);
+                    SLLog(@"PLAY| 已把播放写成 %lld（原 0 · %@ · 读回 %lld）",
+                          want, ok ? @"写模型" : @"只挂了 getter", after);
                 }
             }
         }
     }
-    // 有开关、有 Key 才发请求；缺一条链接直接跳过，估算值照用
-    if (needIDs.count) [SLPlayAPI prefetchForAwemeIDs:needIDs];
     if (!sPlayHookedLogged) {
         sPlayHookedLogged = YES;
         id item = arr.firstObject;
@@ -3916,7 +3870,7 @@ static void SLProfPaintAvatar(void) {
 // v0.8.7 修的关键问题：点下去数据不全。
 // 原来是「先读 store[uid]」，而 store 里那份很可能是先前在关注/粉丝列表里瞥一眼留下的
 // 残片（只有 uid + 昵称），真正完整的还在内存里的 sSLCapCur 里没落盘。
-// 现在：先 SLCapFlush 落盘，再从当前页面的 userModel 现场抄一遍，最后合并。
+// 现在：先 SLCapFlush 落盘，再从当前页面的 userModel 现场读取一遍，最后合并。
 
 #define SLFakeTag 0x5A0B20
 
@@ -3937,7 +3891,7 @@ static NSString *SLCurViewUID(void) {
     return sSLFakeUID.length ? sSLFakeUID : nil;
 }
 
-// 现场从 model 抄一份：点下去那一刻详情接口早回来了，数字都是真的
+// 现场从 model 读取一份：点下去那一刻详情接口早回来了，数字都是真的
 static NSDictionary *SLFakeHarvest(id model) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     if (!model) return out;
@@ -4007,7 +3961,7 @@ static NSDictionary *SLFakeHarvest(id model) {
     id gt = SLProfCallObj(model, @"genderDisplayString");
     if ([gt isKindOfClass:[NSString class]] && [(NSString *)gt length]) out[@"genderText"] = gt;
 
-    // 地区 / IP 属地 / 认证 / 学校 —— 主页上看得见的都抄过来
+    // 地区 / IP 属地 / 认证 / 学校 —— 主页上看得见的都采集过来
     for (NSString *f in SLExtraFields()) {
         id ev = SLProfCallObj(model, f);
         if ([ev isKindOfClass:[NSString class]] && [(NSString *)ev length]) out[f] = ev;
@@ -4025,7 +3979,7 @@ static void SLFakeMerge(NSMutableDictionary *into, NSDictionary *from) {
     }
 }
 
-// 把现场抄到的字段并进快照库（不覆盖更好的值），列表里也能立刻看到
+// 把现场采集到的字段并进快照库（不覆盖更好的值），列表里也能立刻看到
 static void SLFakeStore(NSString *uid, NSDictionary *fields) {
     if (!uid.length || !fields.count) return;
     NSMutableDictionary *store = SLCapStore();
@@ -4315,7 +4269,7 @@ static void h_detailAppear(id self, SEL _cmd, BOOL animated) {
             if (!sSLFakeUsers) sSLFakeUsers = [NSMutableDictionary dictionary];
             if (sSLFakeUsers.count > 12) [sSLFakeUsers removeAllObjects];
             sSLFakeUsers[uid] = um;
-            // 封面那组模型对象也顺手抄一份（这一屏此刻就是他的）
+            // 封面那组模型对象也顺手保留一份（这一屏此刻就是他的）
             id pf = SLProfCallObj(um, @"profileCover");
             if (![pf isKindOfClass:[NSArray class]] || ![(NSArray *)pf count])
                 pf = SLProfCallObj(um, @"whiteProfileCover");
@@ -4325,7 +4279,7 @@ static void h_detailAppear(id self, SEL _cmd, BOOL animated) {
         }
         SLFakeMount(vc);
 
-        // 详情接口回来得晚，1.5 秒后再抄一遍，数字/背景图才齐
+        // 详情接口回来得晚，1.5 秒后再读取一遍，数字/背景图才齐
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             UIViewController *v2 = wvc;
@@ -5020,42 +4974,6 @@ void SLProfileStart(void) {
     SLProfHookPageLifecycle(objc_getClass("AWEProfileMergedTabContainerViewController"));
     SLProfHookPageLifecycle(objc_getClass("AWEProfileBaseContainerViewController"));
 
-    // 精确播放量（0.10.4）：TikHub 的值比作品列表晚到，格子重配时按缓存补一次。
-    // 只认「已经实现的类」，方法签名不符就跳过，宁可不挂也不乱改别人的 cell。
-    for (NSString *cn in @[@"AWEDetailAwemeCollectionViewCell",
-                           @"AWEAwemeCollectionViewCell",
-                           @"AWEAwemeDetailCollectionViewCell"]) {
-        Class c = objc_getClass(cn.UTF8String);
-        if (!c) continue;
-        Method m = SLProfExact(c, NSSelectorFromString(@"configCell:index:model:"));
-        if (!m || method_getNumberOfArguments(m) != 4) continue;
-        char *rt = method_copyReturnType(m);
-        BOOL isVoid = rt && rt[0] == 'v';
-        if (rt) free(rt);
-        if (!isVoid) continue;
-        char a3[8] = {0};
-        method_getArgumentType(m, 3, a3, sizeof(a3));
-        if (a3[0] != '@') continue;
-        o_cellConfig = (void (*)(id, SEL, NSInteger, id))method_getImplementation(m);
-        method_setImplementation(m, (IMP)h_cellConfig);
-        SLLog(@"PLAY| 已挂 configCell:index:model: @ %@（TikHub 真值补写）", cn);
-        break;
-    }
-
-    // 后台补到新播放量后，把当前作品列表里的统计对象就地改一遍（不 reload、不动 dataSource）
-    [[NSNotificationCenter defaultCenter] addObserverForName:SLPlayCacheDidUpdateNotification
-                                                      object:nil
-                                                       queue:[NSOperationQueue mainQueue]
-                                                  usingBlock:^(__unused NSNotification *note) {
-        if (!SLProfileEnabled()) return;
-        for (UIViewController *vc in SLProfWorksVCs()) {
-            id dm = SLProfCallObj(vc, @"dataManager");
-            id ds = dm ? SLProfCallObj(dm, @"dataSource") : nil;
-            if (ds) @try { SLProfSpoofPlayInList(ds); }
-                    @catch (__unused NSException *e) {}
-        }
-    }];
-
     SLLog(@"PROF| ==== 主页伪装 v%@ · 已挂载 · 快照 %lu 个 ====", SLProfVersion, (unsigned long)SLSnapList().count);
     SLProfStartTicker();       // 0.8s 驻留巡检：不依赖任何一次 viewDidAppear 恰好触发
     // 账号要等我页出现才认得出，晚点再打一行状态，免得开局那行永远是「账号 ?」
@@ -5091,180 +5009,6 @@ void SLProfileSetEnabled(BOOL on) {
     SLLog(@"PROF| 总开关 = 0（全局）");
 }
 
-#pragma mark - 在线拉资料（0.10.4）
-
-// 走抖音自己的网络栈：签名、cookie、common params 全由 App 负责，
-// 我们只提供 sec_user_id / unique_id。拉不到就老老实实说一句，不猜、不造。
-static id SLProfNetService(void) {
-    Class c = objc_getClass("AWENetworkService");
-    if (!c) return nil;
-    for (NSString *selName in @[@"sharedInstance", @"sharedService", @"defaultService", @"defaultManager"]) {
-        SEL sel = NSSelectorFromString(selName);
-        if ([c respondsToSelector:sel]) {
-            id svc = ((id (*)(id, SEL))objc_msgSend)(c, sel);
-            if (svc) return svc;
-        }
-    }
-    return nil;
-}
-
-static NSDictionary *SLProfFindUserDict(id obj, int depth) {
-    if (!obj || depth > 6) return nil;
-    if ([obj isKindOfClass:[NSArray class]]) {
-        for (id v in (NSArray *)obj) {
-            NSDictionary *r = SLProfFindUserDict(v, depth + 1);
-            if (r) return r;
-        }
-        return nil;
-    }
-    if (![obj isKindOfClass:[NSDictionary class]]) return nil;
-    NSDictionary *d = (NSDictionary *)obj;
-    id nick = d[@"nickname"], uq = d[@"unique_id"], tf = d[@"total_favorited"];
-    if ((nick || uq) && (tf || d[@"follower_count"] || d[@"sec_uid"])) return d;
-    for (NSString *k in d) {
-        id v = d[k];
-        if ([v isKindOfClass:[NSDictionary class]] || [v isKindOfClass:[NSArray class]]) {
-            NSDictionary *r = SLProfFindUserDict(v, depth + 1);
-            if (r) return r;
-        }
-    }
-    return nil;
-}
-
-static NSString *SLProfDigits(id v) {
-    if ([v isKindOfClass:[NSNumber class]]) return [NSString stringWithFormat:@"%lld", [(NSNumber *)v longLongValue]];
-    if ([v isKindOfClass:[NSString class]]) {
-        NSString *t = [(NSString *)v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        return t.length ? t : nil;
-    }
-    return nil;
-}
-
-static NSString *SLProfDictURL(id obj) {
-    if ([obj isKindOfClass:[NSString class]] && [(NSString *)obj length]) return obj;
-    if ([obj isKindOfClass:[NSDictionary class]]) {
-        id list = ((NSDictionary *)obj)[@"url_list"] ?: ((NSDictionary *)obj)[@"urlList"];
-        if ([list isKindOfClass:[NSArray class]]) {
-            for (id u in (NSArray *)list)
-                if ([u isKindOfClass:[NSString class]] && [(NSString *)u length]) return u;
-        }
-    }
-    if ([obj isKindOfClass:[NSArray class]]) {
-        for (id u in (NSArray *)obj)
-            if ([u isKindOfClass:[NSString class]] && [(NSString *)u length]) return u;
-    }
-    return nil;
-}
-
-// 输入：抖音号 / 个人主页分享链接 / 直接 sec_uid
-static void SLProfResolveInput(NSString *raw, NSString **outSec, NSString **outUnique) {
-    NSString *t = [(raw ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    *outSec = nil; *outUnique = nil;
-    if (!t.length) return;
-
-    NSRegularExpression *reSec =
-        [NSRegularExpression regularExpressionWithPattern:@"sec_uid=([A-Za-z0-9_\\-%]+)" options:0 error:NULL];
-    NSTextCheckingResult *m = [reSec firstMatchInString:t options:0 range:NSMakeRange(0, t.length)];
-    if (m && m.numberOfRanges > 1) {
-        NSString *v = [t substringWithRange:[m rangeAtIndex:1]];
-        v = [v stringByRemovingPercentEncoding] ?: v;
-        if (v.length) { *outSec = v; return; }
-    }
-    NSRegularExpression *reUser =
-        [NSRegularExpression regularExpressionWithPattern:@"/user/([A-Za-z0-9_\\-]+)" options:0 error:NULL];
-    m = [reUser firstMatchInString:t options:0 range:NSMakeRange(0, t.length)];
-    if (m && m.numberOfRanges > 1) {
-        NSString *v = [t substringWithRange:[m rangeAtIndex:1]];
-        if (v.length) { *outSec = v; return; }
-    }
-    // 一串字母/数字/下划线：当抖音号用
-    NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:
-                            @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"] invertedSet];
-    if ([t rangeOfCharacterFromSet:bad].location == NSNotFound && t.length <= 40) *outUnique = t;
-}
-
-// 拉取并直接写成预设。数字一律存整数，不再存「1.2万」这种近似文本。
-void SLProfileFetchTarget(NSString *input, void (^done)(BOOL ok, NSString *msg)) {
-    void (^finish)(BOOL, NSString *) = ^(BOOL ok, NSString *m) {
-        dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(ok, m ?: @""); });
-    };
-
-    NSString *sec = nil, *unique = nil;
-    SLProfResolveInput(input, &sec, &unique);
-    if (!sec.length && !unique.length) {
-        finish(NO, @"没认出抖音号或主页链接，粘贴对方个人主页的分享链接试试");
-        return;
-    }
-
-    id svc = SLProfNetService();
-    SEL call = NSSelectorFromString(@"getWithURLString:params:completion:");
-    if (!svc || ![svc respondsToSelector:call]) {
-        finish(NO, @"这个抖音版本找不到网络服务，先手填资料");
-        return;
-    }
-
-    NSMutableDictionary *params = [NSMutableDictionary dictionary];
-    if (sec.length) params[@"sec_user_id"] = sec;
-    else params[@"unique_id"] = unique;
-
-    NSString *url = @"https://aweme.snssdk.com/aweme/v1/user/profile/other/";
-    SLLog(@"PROF| 拉取目标资料：%@=%@", sec.length ? @"sec_user_id" : @"unique_id",
-          sec.length ? sec : unique);
-
-    void (^cb)(id, id) = ^(id result, id error) {
-        id json = result;
-        if ([json isKindOfClass:[NSData class]]) {
-            json = [NSJSONSerialization JSONObjectWithData:(NSData *)json options:0 error:NULL];
-        } else if ([json isKindOfClass:[NSString class]]) {
-            NSData *d = [(NSString *)json dataUsingEncoding:NSUTF8StringEncoding];
-            json = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL] : nil;
-        }
-        NSDictionary *user = SLProfFindUserDict(json, 0);
-        if (!user) {
-            SLLog(@"PROF| 拉取失败：返回里没有用户字典（%@）", error ?: @"无错误信息");
-            finish(NO, @"没拉到资料，确认对方主页能正常打开后再试");
-            return;
-        }
-
-        NSString *nick = SLProfDigits(user[@"nickname"]) ?: nil;
-        // 昵称可能是 NSString，不是数字
-        id nickObj = user[@"nickname"];
-        if ([nickObj isKindOfClass:[NSString class]]) nick = (NSString *)nickObj;
-
-        void (^put)(id, NSString *, BOOL) = ^(id v, NSString *key, BOOL numeric) {
-            NSString *s = numeric ? SLProfDigits(v) : (([v isKindOfClass:[NSString class]]) ? v : nil);
-            if (!s.length) return;
-            SLProfSetStr(s, key);
-            SLProfSetAuto(key, YES);
-            SLProfSetStr(@"api", [key stringByAppendingString:@".src"]);
-        };
-
-        put(nickObj, SLProfKeyNickname, NO);
-        put(user[@"signature"], SLProfKeySignature, NO);
-        put(user[@"unique_id"], SLProfKeyUID, NO);
-        put(user[@"total_favorited"], SLProfKeyLike, YES);       // 获赞：原始整数
-        put(user[@"following_count"], SLProfKeyFollowing, YES);
-        put(user[@"follower_count"], SLProfKeyFollower, YES);
-        put(user[@"aweme_count"], SLProfKeyAweme, YES);
-        put(user[@"sec_uid"], SLProfKeySec, NO);
-        put(user[@"uid"], SLProfKeyWant, NO);
-
-        NSString *avatar = SLProfDictURL(user[@"avatar_larger"]) ?: SLProfDictURL(user[@"avatar_medium"])
-                        ?: SLProfDictURL(user[@"avatar_thumb"]);
-        if (avatar.length) SLProfSetStr(avatar, SLProfKeyAvatar);
-
-        long long like = 0;
-        SLProfNumberFromValue(user[@"total_favorited"], &like);
-        NSString *msg = [NSString stringWithFormat:@"已取到「%@」%@", nick.length ? nick : @"?",
-                         like > 0 ? [NSString stringWithFormat:@"· 获赞 %lld", like] : @""];
-        SLLog(@"PROF| 已写入预设：昵称 %@ · 获赞 %lld · 粉丝 %@", nick ?: @"?", like,
-              SLProfStr(SLProfKeyFollower) ?: @"?");
-        finish(YES, msg);
-    };
-
-    ((void (*)(id, SEL, id, id, id))objc_msgSend)(svc, call, url, params, cb);
-}
-
 @implementation SLProfileEditorController
 
 - (instancetype)init {
@@ -5290,26 +5034,20 @@ void SLProfileFetchTarget(NSString *input, void (^done)(BOOL ok, NSString *msg))
     [self.tableView reloadData];
 }
 
-static char kSLFetchNoteKey;
-
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { (void)tv; return 5; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { (void)tv; return 3; }
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
     (void)tv;
-    if (s == 0) return 1;      // 总开关
-    if (s == 1) return 1;      // 一键拉资料
-    if (s == 2) return 3;      // 昵称 / 抖音号 / 简介
-    if (s == 3) return 6;      // 作品/关注/粉丝/获赞/互关/播放倍率
-    return 2;                  // 精确播放量 / TikHub Key
+    if (s == 0) return 1;      // 只有「启用」（模拟作品已合并进来）
+    if (s == 1) return 3;      // 昵称 / 抖音号 / 简介
+    return 6;                  // 作品/关注/粉丝/获赞/互关/播放倍率
 }
 
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
     (void)tv;
     if (s == 0) return @"总开关（所有账号一起生效）";
-    if (s == 1) return @"在线拉资料";
-    if (s == 2) return sSLCurAcct.length ? [NSString stringWithFormat:@"资料（账号 %@）", sSLCurAcct] : @"资料";
-    if (s == 3) return @"数字";
-    return @"高级 · 在线数据";
+    if (s == 1) return sSLCurAcct.length ? [NSString stringWithFormat:@"资料（账号 %@）", sSLCurAcct] : @"资料";
+    return @"数字";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -5337,14 +5075,6 @@ static char kSLFetchNoteKey;
     }
 
     if (ip.section == 1) {
-        cell.textLabel.text = @"从抖音号 / 主页链接拉取";
-        NSString *note = objc_getAssociatedObject(self, &kSLFetchNoteKey);
-        cell.detailTextLabel.text = note.length ? note : @"点此自动填资料";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
-    }
-
-    if (ip.section == 2) {
         NSArray *titles = @[@"昵称", @"抖音号", @"简介"];
         cell.textLabel.text = titles[ip.row];
         NSArray *keys = @[SLProfKeyNickname, SLProfKeyUID, SLProfKeySignature];
@@ -5354,43 +5084,21 @@ static char kSLFetchNoteKey;
         return cell;
     }
 
-    if (ip.section == 3) {
-        NSArray *titles = @[@"作品", @"关注", @"粉丝", @"获赞", @"互关", @"播放倍率"];
-        NSString *key = @[SLProfKeyAweme, SLProfKeyFollowing, SLProfKeyFollower,
-                          SLProfKeyLike, SLProfKeyFriend, SLProfKeyPlayRate][ip.row];
-        cell.textLabel.text = titles[ip.row];
-        NSString *v = SLProfStr(key);
-        if (ip.row == 5) {
-            cell.detailTextLabel.text = v.length
-                ? [NSString stringWithFormat:@"点赞 × %@", v]
-                : @"点赞 × 20（默认）";
-            cell.detailTextLabel.font = [UIFont systemFontOfSize:15];
-            cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-        } else {
-            NSString *src = SLProfStr([key stringByAppendingString:@".src"]);
-            NSString *shown = v.length ? v : @"未设置";
-            cell.detailTextLabel.text = [src isEqualToString:@"api"] ? [shown stringByAppendingString:@" · 接口"] : shown;
-        }
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
+    NSArray *titles = @[@"作品", @"关注", @"粉丝", @"获赞", @"互关", @"播放倍率"];
+    NSString *key = @[SLProfKeyAweme, SLProfKeyFollowing, SLProfKeyFollower,
+                      SLProfKeyLike, SLProfKeyFriend, SLProfKeyPlayRate][ip.row];
+    cell.textLabel.text = titles[ip.row];
+    NSString *v = SLProfStr(key);
+    if (ip.row == 5) {
+        // 倍率这行写清「点赞 × 多少」，别让人以为是播放量本身
+        cell.detailTextLabel.text = v.length
+            ? [NSString stringWithFormat:@"点赞 × %@", v]
+            : @"点赞 × 20（默认）";
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:15];
+        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    } else {
+        cell.detailTextLabel.text = v.length ? v : @"未设置";
     }
-
-    // section 4：在线数据
-    if (ip.row == 0) {
-        UISwitch *sw = [[UISwitch alloc] initWithFrame:CGRectZero];
-        sw.tag = ip.row;
-        sw.on = [SLPlayAPI enabled];
-        [sw addTarget:self action:@selector(sl_togglePlay:) forControlEvents:UIControlEventValueChanged];
-        cell.textLabel.text = @"精确播放量（TikHub）";
-        cell.accessoryView = sw;
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        return cell;
-    }
-    cell.textLabel.text = @"TikHub Key";
-    NSString *k = [SLPlayAPI apiKey];
-    cell.detailTextLabel.text = k.length
-        ? [NSString stringWithFormat:@"已填 ····%@", k.length > 4 ? [k substringFromIndex:k.length - 4] : @""]
-        : @"未填（空着就用估算）";
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return cell;
 }
@@ -5401,70 +5109,15 @@ static char kSLFetchNoteKey;
     SLProfileSetEnabled(sw.on);
 }
 
-- (void)sl_togglePlay:(UISwitch *)sw {
-    [SLPlayAPI setEnabled:sw.on];
-    [AWECAUtils showToast:sw.on ? @"精确播放量已开（失败自动回落）" : @"已关闭，改用点赞估算" duration:1.6];
-}
-
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
 
     if (ip.section == 0) return;
 
-    // 在线拉资料：输入抖音号或主页链接，取回原始资料（获赞是整数，不再从界面文本抄）
-    if (ip.section == 1) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"在线拉资料"
-                                                                   message:@"输入对方抖音号，或粘贴个人主页分享链接"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-            tf.placeholder = @"抖音号 / 主页链接";
-            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-            tf.autocorrectionType = UITextAutocorrectionTypeNo;
-            tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        }];
-        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        __weak typeof(self) weakSelf = self;
-        [ac addAction:[UIAlertAction actionWithTitle:@"拉取" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
-            NSString *text = ac.textFields.firstObject.text;
-            if (!text.length) return;
-            [AWECAUtils showToast:@"正在拉取…" duration:1.2];
-            SLProfileFetchTarget(text, ^(BOOL ok, NSString *msg) {
-                if (weakSelf) objc_setAssociatedObject(weakSelf, &kSLFetchNoteKey, msg ?: @"", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [AWECAUtils showToast:msg.length ? msg : (ok ? @"已填好资料" : @"拉取失败") duration:2.2];
-                [weakSelf.tableView reloadData];
-            });
-        }]];
-        [self presentViewController:ac animated:YES completion:nil];
-        return;
-    }
-
-    // TikHub Key
-    if (ip.section == 4 && ip.row == 1) {
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"TikHub API Key"
-                                                                   message:@"只存本机，不上传、不写日志"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-            tf.text = [SLPlayAPI apiKey];
-            tf.placeholder = @"Bearer 后面的那串";
-            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-            tf.autocorrectionType = UITextAutocorrectionTypeNo;
-            tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        }];
-        [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
-            [SLPlayAPI setAPIKey:ac.textFields.firstObject.text];
-            [AWECAUtils showToast:[SLPlayAPI apiKey].length ? @"Key 已保存" : @"Key 已清空" duration:1.5];
-            [self.tableView reloadData];
-        }]];
-        [self presentViewController:ac animated:YES completion:nil];
-        return;
-    }
-    if (ip.section == 4) return;
-
     NSString *title = nil, *key = nil;
     UIKeyboardType kb = UIKeyboardTypeDefault;
 
-    if (ip.section == 2) {
+    if (ip.section == 1) {
         if (ip.row == 0) { title = @"昵称"; key = SLProfKeyNickname; }
         else if (ip.row == 1) { title = @"抖音号"; key = SLProfKeyUID; }
         else { title = @"简介"; key = SLProfKeySignature; }
@@ -5494,7 +5147,6 @@ static char kSLFetchNoteKey;
         if (text.length > 120) text = [text substringToIndex:120];
         SLProfSetStr(text, key);
         SLProfSetAuto(key, NO);        // 手填了：以后套用别人主页不许再冲掉它
-        SLProfSetStr(@"", [key stringByAppendingString:@".src"]);
         [self.tableView reloadData];
         SLLog(@"PROF| 设置 %@ = %@（记为手填，套资料不再覆盖）", title, text.length ? text : @"(空)");
     }]];

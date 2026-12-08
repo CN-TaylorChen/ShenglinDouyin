@@ -597,8 +597,8 @@ static int aweca_mapPitchToV3(float ratio) {
 
         NSString *vName = (self.voiceName.length > 0) ? self.voiceName : @"未知音色";
 
-        // 陌陌版：永远走 Ai 合成路径，不再弹「是否切换为Ai」冲突框
-        // （那是抖音“普通语音替换”逻辑，在陌陌里无意义，且每次 #tts 都会挡住自动发送）
+        // 永远走 Ai 合成路径，不再弹「是否切换为Ai」冲突框
+        // （“普通语音替换”逻辑在这里无意义，且每次 #tts 都会挡住自动发送）
         __weak AWECAAudioReplacer *weakReplacer = replacer;
         [replacer setReplacementFromTTSPath:savePath text:text voiceName:vName completion:^(BOOL ok) {
             if (completion) {

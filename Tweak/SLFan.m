@@ -208,7 +208,7 @@ static UIImage *SLFanSymbol(NSString *name, CGFloat pt) {
                                                              SLFanBallSide, SLFanBallSide)];
         b.userInteractionEnabled = NO;
         b.alpha = 0.0;
-        // 阴影参数抄主球。必须给 shadowPath —— 这一层没有背景色，
+        // 阴影参数参考主球。必须给 shadowPath —— 这一层没有背景色，
         // 光靠 shadowColor / shadowOpacity 画不出影子。
         b.layer.shadowColor = [UIColor blackColor].CGColor;
         b.layer.shadowOpacity = 0.18;

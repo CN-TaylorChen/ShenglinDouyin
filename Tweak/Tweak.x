@@ -44,7 +44,7 @@ static void SLFloatPushResult(BOOL ok) {
 
 #pragma mark - 设置页 ↔ 替换槽（SLEntry / SLTTSComposeController 的落地桥）
 
-// 陌陌那边这两个函数是把 PCM 喂进自己的 AudioStreamBus；抖音评论区是「录完改文件」，
+// 抖音评论区的处理是「录完改文件」，
 // 所以同样的语义落到 AWECAAudioReplacer 的替换槽上：装填 = 设好待替换音频并开启替换。
 
 #define kSLDouyinEnabledKey @"SLEnhanceEnabled"
@@ -131,7 +131,7 @@ void SLDisarmArmedAudio(void) {
     SLLog(@"ARM cleared%@", wasAI ? @" (合成语音已销毁)" : @"");
 }
 
-// 语音包预热：陌陌那边要把包解成 PCM 喂 bus，抖音是文件替换，只需确认包可用，
+// 语音包预热：抖音是文件替换，只需确认包可用，
 // 免得第一次录音才发现包坏了。调用点在 SLEntry（球展开 / 启动后各一次）。
 void SLPackPrewarm(void) {
     // 不再看「启用语音包」开关：那个开关已经删了，老用户偏好停在 NO 会让预热静默失效。
@@ -919,7 +919,7 @@ static void setupAudioIconElementHook(void) {
         setupAudioIconElementHook();
         AWECASetupCommentHeaderButton();
 
-        // 陌陌那套悬浮球原样搬过来：长按进设置、单击展开胶囊、拖动贴边记忆。
+        // 悬浮球交互：长按进设置、单击展开胶囊、拖动贴边记忆。
         // 入口保留两条路 —— 球（随时可开）+ 评论顶栏按钮（在评论区里更顺手）。
         SLLog(@"==== 声临·抖音版 loaded into %@ ====",
               [[NSBundle mainBundle] bundleIdentifier] ?: @"(nil)");

@@ -1,5 +1,5 @@
 # 声临 · 抖音版（ShenglinDouyin）
-# 抖音评论区录音转 AI 音色；悬浮球 / 设置页 / 玻璃外观沿用声临·陌陌版。
+# 抖音评论区录音转 AI 音色，含悬浮球 / 设置页 / 玻璃外观。
 
 ARCHS = arm64
 TARGET := iphone:clang:latest:15.0
@@ -17,7 +17,6 @@ ShenglinDouyin_FILES = Tweak/Tweak.x \
 	Tweak/SLLogViewController.m \
 	Tweak/SLWatchOnce.m \
 	Tweak/SLProfile.m \
-	Tweak/SLPlayAPI.m \
 	Tweak/SLBallCommand.m \
 	Tweak/SLAPIBackup.m \
 	Tweak/SLTrimController.m \

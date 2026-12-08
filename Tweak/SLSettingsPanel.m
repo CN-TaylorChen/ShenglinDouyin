@@ -1,6 +1,6 @@
 // 声临·抖音版 设置面板
 // 复用声临的 TTS 引擎设置（火山/Fish）、音色库、情绪标签、API 凭证页
-// 陌陌版的「聊天记录 / 虚拟定位」两组在抖音无对应场景，已移除；
+// 「聊天记录 / 虚拟定位」两组在抖音无对应场景，已移除；
 // 语音包下沉到「本地」组，与本地音频并列。
 //
 // v0.4.52 排版规则（解决长文案被截断）：
@@ -32,6 +32,54 @@
 // v0.4.71：语速/音量改用右侧「数值 + 细轨滑块」，行高仍 44pt、跟开关同一列。
 // v0.4.72：系统 thumb 是 30pt 白圆，配 3pt 细轨太重、看着像浮在线上；
 // 换成自绘 22pt 白圆（0.5pt 发丝描边），轨道照旧压成 3pt。
+// GitHub 仓库入口图标：深色圆底 + 白色 Octocat 剪影（纯 dylib 带不了图片资源）
+static UIImage *SLGitHubIcon(void) {
+    static UIImage *img = nil;
+    if (img) return img;
+    CGFloat d = 22.0;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(d, d)];
+    img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        CGFloat k = d / 24.0;
+        CGContextScaleCTM(c, k, k);
+
+        // 1) 深色圆底
+        [[UIColor colorWithRed:0x24/255.0 green:0x29/255.0 blue:0x2F/255.0 alpha:1.0] setFill];
+        CGContextFillEllipseInRect(c, CGRectMake(0.5, 0.5, 23.0, 23.0));
+
+        // 2) 白色 Octocat 猫形（GitHub 24x24 mark 的猫轮廓，逐段构建）
+        CGMutablePathRef cat = CGPathCreateMutable();
+        CGPathMoveToPoint(cat, NULL, 8.36, 22.91);
+        CGPathAddCurveToPoint(cat, NULL, 8.94, 23.02, 9.15, 22.66, 9.15, 22.35);
+        CGPathAddCurveToPoint(cat, NULL, 9.15, 22.07, 9.14, 21.33, 9.13, 20.35);
+        CGPathAddCurveToPoint(cat, NULL, 5.93, 21.05, 5.25, 18.81, 5.25, 18.81);
+        CGPathAddCurveToPoint(cat, NULL, 4.72, 17.47, 3.96, 17.11, 3.96, 17.11);
+        CGPathAddCurveToPoint(cat, NULL, 2.91, 16.39, 4.04, 16.41, 4.04, 16.41);
+        CGPathAddCurveToPoint(cat, NULL, 5.20, 16.49, 5.81, 17.61, 5.81, 17.61);
+        CGPathAddCurveToPoint(cat, NULL, 6.84, 19.38, 8.51, 18.87, 9.17, 18.57);
+        CGPathAddCurveToPoint(cat, NULL, 9.27, 17.82, 9.57, 17.31, 9.90, 17.02);
+        CGPathAddCurveToPoint(cat, NULL, 7.35, 16.73, 4.67, 15.74, 4.67, 11.33);
+        CGPathAddCurveToPoint(cat, NULL, 4.67, 10.07, 5.12, 9.04, 5.86, 8.24);
+        CGPathAddCurveToPoint(cat, NULL, 5.74, 7.95, 5.34, 6.78, 5.95, 5.19);
+        CGPathAddCurveToPoint(cat, NULL, 5.95, 5.19, 6.92, 4.88, 9.13, 6.37);
+        CGPathAddCurveToPoint(cat, NULL, 10.09, 6.10, 11.09, 5.97, 12.09, 5.97);
+        CGPathAddCurveToPoint(cat, NULL, 13.09, 5.97, 14.09, 6.10, 15.05, 6.37);
+        CGPathAddCurveToPoint(cat, NULL, 17.25, 4.88, 18.22, 5.19, 18.22, 5.19);
+        CGPathAddCurveToPoint(cat, NULL, 18.83, 6.78, 18.43, 7.95, 18.31, 8.24);
+        CGPathAddCurveToPoint(cat, NULL, 19.05, 9.04, 19.50, 10.07, 19.50, 11.33);
+        CGPathAddCurveToPoint(cat, NULL, 19.50, 15.75, 16.81, 16.73, 14.25, 17.01);
+        CGPathAddCurveToPoint(cat, NULL, 14.67, 17.37, 15.04, 18.07, 15.04, 19.15);
+        CGPathAddCurveToPoint(cat, NULL, 15.04, 20.70, 15.03, 21.95, 15.03, 22.35);
+        CGPathAddCurveToPoint(cat, NULL, 15.03, 22.66, 15.24, 23.03, 15.83, 22.91);
+        CGPathCloseSubpath(cat);
+        CGContextAddPath(c, cat);
+        CGPathRelease(cat);
+        [[UIColor whiteColor] setFill];
+        CGContextFillPath(c);
+    }];
+    return img;
+}
+
 static UIImage *SLThinSliderThumb(void) {
     static UIImage *img = nil;
     if (img) return img;
@@ -70,7 +118,7 @@ static UIImage *SLThinSliderThumb(void) {
 
 #define kSLEnabledKey @"SLEnhanceEnabled"
 // 与 control 的 Version 保持一致（0.5.0）。原来写死 1.0.0，设置页标题栏一直显示旧号。
-#define SLVersion @"0.10.3"
+#define SLVersion @"0.10.5"
 
 // v0.4.52：单元格玻璃色搬到 SLGlass（全站二级页共用同一个数），这里不再重复定义。
 
@@ -127,7 +175,7 @@ static CGFloat SLMeasureLeading(UITableView *tv) {
     return 36;   // 卡片左缘 20 + 内边距 16
 }
 
-// 系统 footer 在陌陌的 tableView 里会被算成单行并右侧截断，
+// 系统 footer 在 tableView 里会被算成单行并右侧截断，
 // 所以自己撑一个多行 label；左基线交给 SLAlignBox 自校正（见 SLAlignBox.h 里的说明）。
 static UIView *SLMakeFooter(NSString *text, CGFloat x, CGFloat width) {
     return SLAlignFooter(text, x, width);
@@ -247,7 +295,7 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     // 音色与合成：评论开关 + 私聊开关 + 引擎 + 音色 + 情绪 + 语速 + 音量 + 音调 + 文本转语音 + 语音包
     if (section == 0) return 10;
     if (section == 1) return 1;   // 主页外观：主页伪装
-    if (section == 2) return 4;   // 其它：悬浮球图标 + API 凭证 + 全量备份 + 运行日志
+    if (section == 2) return 5;   // 其它：悬浮球图标 + API 凭证 + 全量备份 + GitHub 仓库 + 运行日志
     return 0;
 }
 
@@ -311,6 +359,7 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
     cell.accessoryView = nil;
+    cell.imageView.image = nil;   // GitHub 行设过图标，复用前必须清掉
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.detailTextLabel.text = nil;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -429,6 +478,13 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             return cell;
         }
+        if (ip.row == 3) {
+            cell.textLabel.text = @"GitHub 仓库";
+            cell.detailTextLabel.text = @"CN-TaylorChen";
+            cell.imageView.image = SLGitHubIcon();
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return cell;
+        }
         cell.textLabel.text = @"运行日志";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
@@ -491,6 +547,13 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
         }
         if (ip.row == 2) {                                  // 全量备份
             [self.navigationController pushViewController:[[SLBackupPanelController alloc] init] animated:YES];
+            return;
+        }
+        if (ip.row == 3) {                                  // GitHub 仓库
+            NSURL *url = [NSURL URLWithString:@"https://github.com/CN-TaylorChen/ShenglinDouyin"];
+            if ([[UIApplication sharedApplication] canOpenURL:url]) {
+                [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+            }
             return;
         }
         SLLogViewController *vc = [[SLLogViewController alloc] init];   // 运行日志

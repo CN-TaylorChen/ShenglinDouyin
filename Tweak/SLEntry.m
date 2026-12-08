@@ -222,7 +222,7 @@ static BOOL sSLFloatSettleMuted = NO;
 
 // ===================== 设置 / 语音包浮窗 =====================
 // v0.4.33：设置页不再用 PageSheet 从底部整页推上来，改成一张固定尺寸的
-// 圆角毛玻璃浮窗，浮在陌陌界面中间。尺寸写死，只有窗内内容能滚动。
+// 圆角毛玻璃浮窗，浮在抖音界面中间。尺寸写死，只有窗内内容能滚动。
 // v0.4.34：语音包也住进同一个容器（原先还是 PageSheet，跟设置页两套观感）。
 
 @interface SLFloatPanelController : UIViewController
@@ -2711,7 +2711,7 @@ static BOOL SLIsSystemOverlayWindow(UIWindow *w) {
 }
 
 // iOS15 SDK 起 -[UIApplication windows] 被弃用，工程开了 -Werror，这里局部抑制并优先走场景 API。
-// v0.4.37：不再只认 ForegroundActive + isKeyWindow。陌陌启动早期常是启动页 / 广告窗，
+// v0.4.37：不再只认 ForegroundActive + isKeyWindow。抖音启动早期常是启动页 / 广告窗，
 // 球挂上去那窗一关就跟着没了；另一种是球被更高层的窗压住，viewWithTag 还能找到，
 // 于是永不重建、也永不可见。现在改成「所有场景里挑最顶层且可见的那个窗」，球永远住最上面。
 static UIWindow *SLKeyWindow(void) {
