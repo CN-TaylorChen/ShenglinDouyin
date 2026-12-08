@@ -328,25 +328,43 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 76)];
     box.backgroundColor = [UIColor clearColor];
 
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-    b.translatesAutoresizingMaskIntoConstraints = NO;
-    [b setImage:SLGitHubMark() forState:UIControlStateNormal];
-    [b setTitle:@"GitHub" forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    b.tintColor = [UIColor secondaryLabelColor];
-    [b setTitleColor:[UIColor secondaryLabelColor] forState:UIControlStateNormal];
-    [b setTitleColor:[[UIColor secondaryLabelColor] colorWithAlphaComponent:0.55]
-              forState:UIControlStateHighlighted];
-    b.imageEdgeInsets = UIEdgeInsetsMake(0, -3, 0, 3);   // 图标和文字留 6pt
-    b.titleEdgeInsets = UIEdgeInsetsMake(0, 3, 0, -3);
-    b.contentEdgeInsets = UIEdgeInsetsMake(0, 4, 0, 4);
-    [b addTarget:self action:@selector(sl_openGitHubProfile) forControlEvents:UIControlEventTouchUpInside];
-    [box addSubview:b];
+    // 不用 UIButton 的 imageEdgeInsets / titleEdgeInsets（iOS 15 起标了 deprecated，
+    // 这个工程开着 -Werror，直接编译不过）。改成 UIControl + 横向 StackView：图标和文字
+    // 间距用 spacing 控制，颜色用动态的 secondaryLabelColor，深浅色自动跟着变。
+    UIControl *hit = [[UIControl alloc] initWithFrame:CGRectZero];
+    hit.translatesAutoresizingMaskIntoConstraints = NO;
+    [hit addTarget:self action:@selector(sl_openGitHubProfile) forControlEvents:UIControlEventTouchUpInside];
+
+    UIImageView *icon = [[UIImageView alloc] initWithImage:SLGitHubMark()];
+    icon.translatesAutoresizingMaskIntoConstraints = NO;
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    icon.tintColor = [UIColor secondaryLabelColor];
+
+    UILabel *text = [[UILabel alloc] initWithFrame:CGRectZero];
+    text.translatesAutoresizingMaskIntoConstraints = NO;
+    text.text = @"GitHub";
+    text.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    text.textColor = [UIColor secondaryLabelColor];
+
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[icon, text]];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 6.0;
+    row.userInteractionEnabled = NO;
+    [hit addSubview:row];
+    [box addSubview:hit];
 
     [NSLayoutConstraint activateConstraints:@[
-        [b.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
-        [b.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
-        [b.heightAnchor constraintEqualToConstant:32.0],
+        [hit.centerXAnchor constraintEqualToAnchor:box.centerXAnchor],
+        [hit.centerYAnchor constraintEqualToAnchor:box.centerYAnchor],
+        [hit.heightAnchor constraintEqualToConstant:36.0],
+        [row.centerXAnchor constraintEqualToAnchor:hit.centerXAnchor],
+        [row.centerYAnchor constraintEqualToAnchor:hit.centerYAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:hit.leadingAnchor constant:8.0],
+        [row.trailingAnchor constraintEqualToAnchor:hit.trailingAnchor constant:-8.0],
+        [icon.widthAnchor constraintEqualToConstant:18.0],
+        [icon.heightAnchor constraintEqualToConstant:18.0],
     ]];
     return box;
 }
