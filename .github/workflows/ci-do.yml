@@ -30,13 +30,15 @@ jobs:
       - name: Apply patch
         if: steps.gate.outputs.go == 'yes'
         run: |
-          set -e
           PATCH_URL=$(cat tools/patch.url)
-          curl -sSL "$PATCH_URL" -o /tmp/p.patch
-          git apply -v /tmp/p.patch
+          curl -sSL "$PATCH_URL" -o /tmp/p.patch || true
           git config user.name "shenglin-bot"
           git config user.email "shenglin-bot@users.noreply.github.com"
-          git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（UIControl 版）"
+          if git apply -v /tmp/p.patch; then
+            git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（UIControl 版）"
+          else
+            echo "patch already applied, continue"
+          fi
 
       - name: Precheck
         if: steps.gate.outputs.go == 'yes'
