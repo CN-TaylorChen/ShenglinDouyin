@@ -1,44 +1,16 @@
-run 48018634183 is still in progress; logs will be available when it is complete
+1 success Set up job
+2 success Already shipped?
+3 success Checkout
+4 failure Apply patch
+5 skipped Precheck
+6 skipped Cache AMR
+7 skipped Set up Theos
+8 skipped Fetch AMR-NB encoder
+9 skipped Build dylib
+10 skipped Sign dylib
+11 skipped Package deb
+12 skipped Publish deb to dist
+13 null Dump failure log
+14 null Shipped already
+28 null Post Checkout
 == build.log tail ==
-PRECHECK OK
-[0;36m==> [1;36mNotice:[m Build may be slow as Theos isn’t using all available CPU cores on this computer. Consider upgrading GNU Make: https://theos.dev/docs/parallel-building
-[1;31m> [1;3;39mMaking all for library ShenglinDouyin…[m
-[0;31m==> [1;39mPreprocessing Tweak/Tweak.x…[m
-[0;32m==> [1;39mCompiling Tweak/Tweak.x (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLEntry.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLSettingsPanel.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLGlass.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLAlignBox.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLLog.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLLogViewController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLWatchOnce.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLProfile.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLPlayAPI.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLBallCommand.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLAPIBackup.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLTrimController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLPCMTool.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLPipeline.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLAMREncoder.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLVoicePack.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLVoicePackController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLFan.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLTTSLast.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLBackupPanelController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLVoiceImportController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/SLTTSComposeController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECAUtils.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECATTSManager.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECATTSController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECATTSVoiceListController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECAAPISettingsController.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECAAudioReplacer.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECARecordEnhance.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECACommentHeaderButton.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECADownloadManager.m (arm64)…[m
-[0;32m==> [1;39mCompiling Tweak/AWECATOSUploader.m (arm64)…[m
-[0;33m==> [1;39mLinking library ShenglinDouyin (arm64)…[m
-ld: warning: -multiply_defined is obsolete
-ld: warning: ignoring duplicate libraries: '-lobjc'
-[0;34m==> [1;39mGenerating debug symbols for ShenglinDouyin…[m
-[0;34m==> [1;39mSigning ShenglinDouyin…[m
