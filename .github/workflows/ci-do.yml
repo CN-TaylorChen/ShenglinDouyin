@@ -1,0 +1,103 @@
+name: CI Apply and Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply patch
+        run: |
+          set -e
+          curl -sSL -o /tmp/p.diff "https://aka.doubaocdn.com/s/31aWAPhqrS"
+          git apply --check /tmp/p.diff || { echo "PATCH DOES NOT APPLY"; head -40 /tmp/p.diff; exit 1; }
+          git apply /tmp/p.diff
+          git config user.name "Mrs.Taylor"
+          git config user.email "58867752+CN-TaylorChen@users.noreply.github.com"
+          git add -A
+          git commit -m "fix: 0.10.8 footer like vcam / drop dup github row / net probe / toggle log" || true
+
+      - name: Precheck
+        run: python3 precheck.py --skip-version
+
+      - name: Cache AMR-NB xcframework
+        uses: actions/cache@v4
+        with:
+          path: vendor/amr_xcf
+          key: amrnb-xcframework-v0.1.6
+
+      - name: Set up Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-sdks: 'https://github.com/theos/sdks'
+          theos-sdks-branch: 'master'
+
+      - name: Fetch AMR-NB encoder
+        run: |
+          set -e
+          mkdir -p vendor/amr/lib vendor/amr_xcf
+          if [ ! -f vendor/amr_xcf/amrnb.zip ]; then
+            curl -sSL -o vendor/amr_xcf/amrnb.zip \
+              https://github.com/feuvan/opencore-amr-iOS/releases/download/v0.1.6/opencore-amrnb.xcframework.zip
+          fi
+          unzip -q -o vendor/amr_xcf/amrnb.zip -d vendor/amr_xcf
+          A=$(find vendor/amr_xcf -type f \( -name "*.a" -o -name "libopencore-amrnb" \) \
+              | grep -i "ios" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
+          if [ -z "$A" ]; then
+            A=$(find vendor/amr_xcf -type f -name "*.a" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
+          fi
+          if [ -n "$A" ]; then cp "$A" vendor/amr/lib/libopencore-amrnb.a; fi
+
+      - name: Build dylib
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          set -o pipefail
+          make 2>&1 | tee /tmp/build.log
+
+      - name: Sign dylib
+        if: success()
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          set -e
+          LDID=""
+          for c in "$THEOS/bin/ldid" "$HOME/theos/bin/ldid" "$THEOS/bin/ldid_macosx_arm64"; do
+            if [ -x "$c" ]; then LDID="$c"; break; fi
+          done
+          if [ -z "$LDID" ]; then brew install ldid || true; LDID="$(command -v ldid || true)"; fi
+          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib; fi
+
+      - name: Package deb
+        if: success()
+        run: |
+          set -e
+          VER=$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')
+          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib \
+            --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --rootless \
+            --out "dist/ShenglinDouyin-v${VER}.deb"
+          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib \
+            --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib \
+            --out "dist/ShenglinDouyin-v${VER}-rootful.deb"
+          ls -la dist
+
+      - name: Commit deb and patch
+        if: success()
+        run: |
+          set -e
+          git add -f dist/*.deb
+          git add -A
+          git commit -m "build: 0.10.8 deb" || true
+          git push || true
+
+      - name: Dump log on failure
+        if: failure()
+        run: |
+          echo "==== BUILD FAILED ===="
+          tail -80 /tmp/build.log || true
