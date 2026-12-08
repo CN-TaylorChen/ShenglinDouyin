@@ -1,0 +1,30 @@
+name: apply-shenglin-0.10.4
+
+on:
+  push:
+    paths:
+      - tools/patch_shenglin_0.10.4.b64
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Apply patch
+        run: |
+          set -e
+          base64 -d tools/patch_shenglin_0.10.4.b64 | gunzip > /tmp/p.patch
+          git apply --check /tmp/p.patch
+          git apply /tmp/p.patch
+          test -f Tweak/SLPlayAPI.m
+          test -f Tweak/SLPlayAPI.h
+          git config user.name "shenglin-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "v0.10.4: 精确播放量(TikHub) + 获赞/资料取接口整数，保留原估算"
+          git push
