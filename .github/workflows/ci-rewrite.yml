@@ -1,0 +1,36 @@
+name: ci-rewrite
+
+on:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  rewrite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rewrite authors to Mrs.Taylor
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          git config user.name "Mrs.Taylor"
+          git config user.email "58867752+CN-TaylorChen@users.noreply.github.com"
+          pip install --quiet git-filter-repo
+          cat > /tmp/mailmap <<'EOF'
+          Mrs.Taylor <58867752+CN-TaylorChen@users.noreply.github.com> shenglin-bot <shenglin-bot@users.noreply.github.com>
+          Mrs.Taylor <58867752+CN-TaylorChen@users.noreply.github.com> bot <bot@users.noreply.github.com>
+          EOF
+          git filter-repo --mailmap /tmp/mailmap --force --refs main
+          echo "--- authors now ---"
+          git log --format='%an <%ae>' | sort | uniq -c | sort -rn | head -10
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin main
+
+      - name: Summary
+        run: echo rewrite-done
