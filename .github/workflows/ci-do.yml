@@ -5,7 +5,7 @@ on:
 
 permissions:
   contents: write
-  actions: write
+  actions: read
 
 jobs:
   ship:
@@ -16,7 +16,6 @@ jobs:
         run: |
           if ls dist/*.deb >/dev/null 2>&1; then
             echo "go=no" >> "$GITHUB_OUTPUT"
-            echo "already shipped"
           else
             echo "go=yes" >> "$GITHUB_OUTPUT"
           fi
@@ -33,12 +32,11 @@ jobs:
         run: |
           set -e
           PATCH_URL=$(cat tools/patch.url)
-          echo "patch: $PATCH_URL"
           curl -sSL "$PATCH_URL" -o /tmp/p.patch
           git apply -v /tmp/p.patch
           git config user.name "shenglin-bot"
           git config user.email "shenglin-bot@users.noreply.github.com"
-          git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（UIControl 版，避开 deprecated 警告）"
+          git commit -am "v0.10.7: 设置页底部 GitHub 页脚入口（UIControl 版）"
 
       - name: Precheck
         if: steps.gate.outputs.go == 'yes'
@@ -81,20 +79,22 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
+          set -x
+          ls -l ShenglinDouyin.dylib || true
           LDID=""
           for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64"; do
             if [ -x "$c" ]; then LDID="$c"; break; fi
           done
           if [ -z "$LDID" ]; then brew install ldid >/dev/null 2>&1 || true; LDID="$(command -v ldid || true)"; fi
           if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib || echo sign-failed-continue; fi
-          echo sign-step-done
 
       - name: Package deb
         if: steps.gate.outputs.go == 'yes'
         run: |
-          set -e
+          set -ex
           VER=$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')
           echo VER=$VER
+          ls -l make_deb.py ShenglinDouyin.plist ShenglinDouyin.dylib
           python3 make_deb.py --control control --dylib ShenglinDouyin.dylib --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --rootless --out "ShenglinDouyin-v${VER}.deb"
           python3 make_deb.py --control control --dylib ShenglinDouyin.dylib --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --out "ShenglinDouyin-v${VER}-rootful.deb"
           ls -l ShenglinDouyin-v*.deb
@@ -102,7 +102,7 @@ jobs:
       - name: Publish deb to dist
         if: steps.gate.outputs.go == 'yes'
         run: |
-          set -e
+          set -ex
           mkdir -p dist
           cp ShenglinDouyin-v*.deb dist/
           ls -l dist
@@ -115,10 +115,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh run view "$GITHUB_RUN_ID" --log-failed > ci-fail.log 2>&1 || true
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[].steps[] | "\(.number) \(.conclusion) \(.name)"' > ci-fail.log 2>&1 || true
           echo "== build.log tail ==" >> ci-fail.log
-          tail -n 80 build.log >> ci-fail.log 2>/dev/null || true
-          tail -n 400 ci-fail.log > cft && mv cft ci-fail.log
+          tail -n 60 build.log >> ci-fail.log 2>/dev/null || true
           git add ci-fail.log
           git commit -m "ci: fail log" || true
           git push || true
