@@ -1,1 +1,127 @@
-PLACEHOLDER
+name: ci-do
+
+on:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  ship:
+    runs-on: macos-latest
+    steps:
+      - name: Already shipped?
+        id: gate
+        run: |
+          if ls dist/*.deb >/dev/null 2>&1; then
+            echo "go=no" >> "$GITHUB_OUTPUT"
+            echo "已交付过，跳过"
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.gate.outputs.go == 'yes'
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Apply patch 0.10.6
+        if: steps.gate.outputs.go == 'yes'
+        env:
+          PATCH_URL: https://aka.doubaocdn.com/s/qe6NdgfqqU
+        run: |
+          set -e
+          curl -sSL "$PATCH_URL" -o /tmp/p0106.patch
+          git apply -v /tmp/p0106.patch
+          git config user.name "shenglin-bot"
+          git config user.email "shenglin-bot@users.noreply.github.com"
+          git commit -am "v0.10.6: 获赞走 profile/other 真整数 + TikHub 真值覆盖估算"
+
+      - name: Precheck
+        if: steps.gate.outputs.go == 'yes'
+        run: python3 precheck.py --skip-version 2>&1 | tee build.log
+
+      - name: Cache AMR-NB xcframework
+        if: steps.gate.outputs.go == 'yes'
+        uses: actions/cache@v4
+        with:
+          path: vendor/amr_xcf
+          key: amrnb-xcframework-v0.1.6
+
+      - name: Set up Theos
+        if: steps.gate.outputs.go == 'yes'
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-sdks: 'https://github.com/theos/sdks'
+          theos-sdks-branch: 'master'
+
+      - name: Fetch AMR-NB encoder
+        if: steps.gate.outputs.go == 'yes'
+        run: |
+          set -e
+          mkdir -p vendor/amr/lib vendor/amr_xcf
+          if [ ! -f vendor/amr_xcf/amrnb.zip ]; then
+            curl -sSL -o vendor/amr_xcf/amrnb.zip \
+              https://github.com/feuvan/opencore-amr-iOS/releases/download/v0.1.6/opencore-amrnb.xcframework.zip
+          fi
+          unzip -q -o vendor/amr_xcf/amrnb.zip -d vendor/amr_xcf
+          A=$(find vendor/amr_xcf -type f -name "*.a" | grep -i "ios" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
+          if [ -z "$A" ]; then
+            A=$(find vendor/amr_xcf -type f -name "*.a" | grep -v -i "simulator" | grep -v -i "macos" | head -n 1)
+          fi
+          if [ -n "$A" ]; then cp "$A" vendor/amr/lib/libopencore-amrnb.a; fi
+
+      - name: Build dylib
+        if: steps.gate.outputs.go == 'yes'
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: set -o pipefail; make 2>&1 | tee -a build.log
+
+      - name: Sign dylib
+        if: steps.gate.outputs.go == 'yes'
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          LDID=""
+          for c in "$THEOS/bin/ldid" "$THEOS/bin/ldid_macosx_arm64" "$THEOS/bin/ldid_macosx_x86_64"; do
+            if [ -x "$c" ]; then LDID="$c"; break; fi
+          done
+          if [ -z "$LDID" ]; then brew install ldid >/dev/null 2>&1 || true; LDID="$(command -v ldid || true)"; fi
+          if [ -n "$LDID" ]; then "$LDID" -S ShenglinDouyin.dylib; fi
+
+      - name: Package deb
+        if: steps.gate.outputs.go == 'yes'
+        run: |
+          set -e
+          VER=$(grep '^Version:' control | awk '{print $2}' | tr -d '\r')
+          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib \
+            --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib --rootless \
+            --out "ShenglinDouyin-v${VER}.deb"
+          python3 make_deb.py --control control --dylib ShenglinDouyin.dylib \
+            --plist ShenglinDouyin.plist --dylib-name ShenglinDouyin.dylib \
+            --out "ShenglinDouyin-v${VER}-rootful.deb"
+
+      - name: Publish deb to dist
+        if: steps.gate.outputs.go == 'yes'
+        run: |
+          set -e
+          mkdir -p dist
+          cp ShenglinDouyin-v*.deb dist/
+          ls -l dist
+          git add dist
+          git commit -m "v0.10.6 deb 交付（构建产物）"
+          git push
+
+      - name: Dump failure log
+        if: failure() && steps.gate.outputs.go == 'yes'
+        run: |
+          (echo "== 0.10.6 build failed =="; tail -n 120 build.log 2>/dev/null) > ci-fail.log
+          git add ci-fail.log
+          git commit -m "ci: 0.10.6 构建失败日志" || true
+          git push || true
+
+      - name: Shipped already
+        if: steps.gate.outputs.go == 'no'
+        run: echo "dist 已有 deb，本次不做任何事"
