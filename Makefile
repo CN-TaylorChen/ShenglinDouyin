@@ -17,7 +17,6 @@ ShenglinDouyin_FILES = Tweak/Tweak.x \
 	Tweak/SLLogViewController.m \
 	Tweak/SLWatchOnce.m \
 	Tweak/SLProfile.m \
-	Tweak/SLPlayAPI.m \
 	Tweak/SLBallCommand.m \
 	Tweak/SLAPIBackup.m \
 	Tweak/SLTrimController.m \
