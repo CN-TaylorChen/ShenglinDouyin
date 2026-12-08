@@ -43,8 +43,8 @@ static NSString *SLLogPath(void) {
         // 只放两个候选：根目录 /var/mobile（有越狱权限时，Filza 直接能看）、
         // rootless 的 /var/jb。App 自己的沙盒永远可写，作为最后一档兜底。
         NSArray<NSString *> *cands = @[
-            @"/var/mobile/Documents/ShenglinDouyin/shenglin.log",
-            @"/var/jb/var/mobile/Documents/ShenglinDouyin/shenglin.log"
+            @"/var/mobile/Documents/ShenglinDouyin/slmomo.log",
+            @"/var/jb/var/mobile/Documents/ShenglinDouyin/slmomo.log"
         ];
         for (NSString *c in cands) {
             if (SLLogProbe(c)) { p = c; break; }
@@ -52,7 +52,7 @@ static NSString *SLLogPath(void) {
         if (!p) {
             NSString *doc = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
             NSString *dir = [doc stringByAppendingPathComponent:@"ShenglinDouyin"];
-            NSString *fallback = [dir stringByAppendingPathComponent:@"shenglin.log"];
+            NSString *fallback = [dir stringByAppendingPathComponent:@"slmomo.log"];
             if (SLLogProbe(fallback)) p = fallback;
         }
         if (!p) {
@@ -133,7 +133,7 @@ void SLLogWrite(NSString *line) {
     static BOOL sScheduled = NO;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        q = dispatch_queue_create("com.shenglin.douyin.log", DISPATCH_QUEUE_SERIAL);
+        q = dispatch_queue_create("com.shenglin.momo.log", DISPATCH_QUEUE_SERIAL);
         buf = [NSMutableArray array];
     });
 

@@ -1,8 +1,8 @@
 // SLPCMTool —— PCM 采样率/声道转换
 //
-// v0.4.2 起不再自己造 Opus 文件：直接把 AI 语音的 PCM 喂进 App 自己的
-// MDAudioStreamBus（→ MDOpusEncoder），容器/编码参数完全由 App 决定。
-// 但 bus 的 ASBD 可能是 16k/8k、单/双声道，喂之前要对齐。
+// v0.4.2 起不再自己造 Opus 文件：直接把 AI 语音的 PCM 喂进陌陌自己的
+// MDAudioStreamBus（→ MDOpusEncoder），容器/编码参数完全由陌陌决定。
+// 但陌陌 bus 的 ASBD 可能是 16k/8k、单/双声道，喂之前要对齐。
 
 #import <Foundation/Foundation.h>
 #import <AudioToolbox/AudioToolbox.h>

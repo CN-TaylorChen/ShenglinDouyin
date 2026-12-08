@@ -113,7 +113,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#define SLProfVersion      @"0.10.9"          // 与 control / SLSettingsPanel 同步
+#define SLProfVersion      @"0.10.3"          // 与 control / SLSettingsPanel 同步
 #define SLProfKeyEnabled   @"SLProf.enabled"
 #define SLProfKeyNickname  @"SLProf.nickname"
 #define SLProfKeyUID       @"SLProf.uid"
@@ -415,8 +415,8 @@ static BOOL SLProfNumber(NSString *key, long long *out) {
 //
 // 走不了「解析链接去联网抓」这条路（那需要 X-Gorgon 签名 / 自建服务端），
 // 但完全可以换个方向：你点开谁的主页，谁的资料就已经完整躺在内存里了。
-// 所以在别人主页（kind == -1）期间，顺手把字段读取下来落盘成「快照」，
-// 设置页点一下、或者在对方主页按「伪装主页」，就能整套套到自己头上。
+// 所以在别人主页（kind == -1）期间，顺手把字段抄下来落盘成「快照」，
+// 设置页点一下、或者在对方主页按 JOKER，就能整套套到自己头上。
 //
 // v0.8.6 修的四个坑：
 //   1) 同一字段原来「只记第一次读到的值」。而列表页传进详情页的 model 数字全是 0，
@@ -3870,7 +3870,7 @@ static void SLProfPaintAvatar(void) {
 // v0.8.7 修的关键问题：点下去数据不全。
 // 原来是「先读 store[uid]」，而 store 里那份很可能是先前在关注/粉丝列表里瞥一眼留下的
 // 残片（只有 uid + 昵称），真正完整的还在内存里的 sSLCapCur 里没落盘。
-// 现在：先 SLCapFlush 落盘，再从当前页面的 userModel 现场读取一遍，最后合并。
+// 现在：先 SLCapFlush 落盘，再从当前页面的 userModel 现场抄一遍，最后合并。
 
 #define SLFakeTag 0x5A0B20
 
@@ -3891,7 +3891,7 @@ static NSString *SLCurViewUID(void) {
     return sSLFakeUID.length ? sSLFakeUID : nil;
 }
 
-// 现场从 model 读取一份：点下去那一刻详情接口早回来了，数字都是真的
+// 现场从 model 抄一份：点下去那一刻详情接口早回来了，数字都是真的
 static NSDictionary *SLFakeHarvest(id model) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     if (!model) return out;
@@ -3961,7 +3961,7 @@ static NSDictionary *SLFakeHarvest(id model) {
     id gt = SLProfCallObj(model, @"genderDisplayString");
     if ([gt isKindOfClass:[NSString class]] && [(NSString *)gt length]) out[@"genderText"] = gt;
 
-    // 地区 / IP 属地 / 认证 / 学校 —— 主页上看得见的都采集过来
+    // 地区 / IP 属地 / 认证 / 学校 —— 主页上看得见的都抄过来
     for (NSString *f in SLExtraFields()) {
         id ev = SLProfCallObj(model, f);
         if ([ev isKindOfClass:[NSString class]] && [(NSString *)ev length]) out[f] = ev;
@@ -3979,7 +3979,7 @@ static void SLFakeMerge(NSMutableDictionary *into, NSDictionary *from) {
     }
 }
 
-// 把现场采集到的字段并进快照库（不覆盖更好的值），列表里也能立刻看到
+// 把现场抄到的字段并进快照库（不覆盖更好的值），列表里也能立刻看到
 static void SLFakeStore(NSString *uid, NSDictionary *fields) {
     if (!uid.length || !fields.count) return;
     NSMutableDictionary *store = SLCapStore();
@@ -4269,7 +4269,7 @@ static void h_detailAppear(id self, SEL _cmd, BOOL animated) {
             if (!sSLFakeUsers) sSLFakeUsers = [NSMutableDictionary dictionary];
             if (sSLFakeUsers.count > 12) [sSLFakeUsers removeAllObjects];
             sSLFakeUsers[uid] = um;
-            // 封面那组模型对象也顺手保留一份（这一屏此刻就是他的）
+            // 封面那组模型对象也顺手抄一份（这一屏此刻就是他的）
             id pf = SLProfCallObj(um, @"profileCover");
             if (![pf isKindOfClass:[NSArray class]] || ![(NSArray *)pf count])
                 pf = SLProfCallObj(um, @"whiteProfileCover");
@@ -4279,7 +4279,7 @@ static void h_detailAppear(id self, SEL _cmd, BOOL animated) {
         }
         SLFakeMount(vc);
 
-        // 详情接口回来得晚，1.5 秒后再读取一遍，数字/背景图才齐
+        // 详情接口回来得晚，1.5 秒后再抄一遍，数字/背景图才齐
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             UIViewController *v2 = wvc;

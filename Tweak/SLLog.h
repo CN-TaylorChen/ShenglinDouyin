@@ -1,5 +1,5 @@
 // 声临·抖音版 日志：同时打到 NSLog 和文件，方便在手机/电脑上直接看
-// 文件位置：/var/mobile/Documents/ShenglinDouyin/shenglin.log（拿不到权限时退回 App 沙盒）
+// 文件位置：/var/mobile/Documents/ShenglinDouyin/slmomo.log（拿不到权限时退回 App 沙盒）
 
 #import <Foundation/Foundation.h>
 

@@ -1,4 +1,4 @@
-// AMR-NB 编码：TTS 音频 → 语音消息格式
+// AMR-NB 编码：TTS 音频 → 陌陌语音消息格式
 // 依赖：AudioToolbox(ExtAudioFile) + opencore-amrnb 静态库（可选，未链接时降级）
 
 #import "SLAMREncoder.h"

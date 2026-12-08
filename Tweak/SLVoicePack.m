@@ -428,7 +428,7 @@ static NSString *SLRelOfPath(NSString *path) {
 }
 
 // v0.4.40：一次性装填。点包置 YES，真正发送成功后由 Tweak.x 的 AUDIO-SEND 置回 NO。
-// 刻意不落盘：重启抖音就回原声，不会「上次开着、这次忘了」。
+// 刻意不落盘：重启陌陌就回原声，不会「上次开着、这次忘了」。
 static BOOL sSLOneShotPending = NO;
 static SLArmedSource sSLArmedSource = SLArmedSourceNone;
 

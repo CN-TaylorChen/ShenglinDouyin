@@ -1,5 +1,5 @@
 # 声临 · 抖音版（ShenglinDouyin）
-# 抖音评论区录音转 AI 音色，含悬浮球 / 设置页 / 玻璃外观。
+# 抖音评论区录音转 AI 音色；悬浮球 / 设置页 / 玻璃外观沿用声临·陌陌版。
 
 ARCHS = arm64
 TARGET := iphone:clang:latest:15.0

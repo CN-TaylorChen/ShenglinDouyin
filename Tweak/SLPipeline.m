@@ -124,7 +124,7 @@ static NSString *SLASRCodeHint(NSString *code) {
                     if (completion) completion(NO, nil, origDuration, ttsError.length ? ttsError : @"合成失败，已放弃发送");
                     return;
                 }
-                // 输出合成音频给调用方：由 Tweak 侧决定如何写回原路径
+                // 输出合成音频给调用方：由 Tweak 侧决定如何写回陌陌的原路径
                 double dur = [AWECAUtils audioDurationAtPath:audioPath];
                 done = YES;
                 if (completion) completion(YES, audioPath, dur > 0 ? dur : origDuration, @"ok");

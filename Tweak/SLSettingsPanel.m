@@ -1,6 +1,6 @@
 // 声临·抖音版 设置面板
 // 复用声临的 TTS 引擎设置（火山/Fish）、音色库、情绪标签、API 凭证页
-// 「聊天记录 / 虚拟定位」两组在抖音无对应场景，已移除；
+// 陌陌版的「聊天记录 / 虚拟定位」两组在抖音无对应场景，已移除；
 // 语音包下沉到「本地」组，与本地音频并列。
 //
 // v0.4.52 排版规则（解决长文案被截断）：
@@ -28,10 +28,6 @@
 #import "SLWatchOnce.h"
 #import "SLBackupPanelController.h"
 #import "SLProfile.h"
-
-// v0.4.71：语速/音量改用右侧「数值 + 细轨滑块」，行高仍 44pt、跟开关同一列。
-// v0.4.72：系统 thumb 是 30pt 白圆，配 3pt 细轨太重、看着像浮在线上；
-// 换成自绘 22pt 白圆（0.5pt 发丝描边），轨道照旧压成 3pt。
 
 #pragma mark - 页脚：GitHub 入口
 
@@ -156,6 +152,9 @@ static UIImage *SLGitHubMarkImage(CGFloat side) {
 
 @end
 
+// v0.4.71：语速/音量改用右侧「数值 + 细轨滑块」，行高仍 44pt、跟开关同一列。
+// v0.4.72：系统 thumb 是 30pt 白圆，配 3pt 细轨太重、看着像浮在线上；
+// 换成自绘 22pt 白圆（0.5pt 发丝描边），轨道照旧压成 3pt。
 static UIImage *SLThinSliderThumb(void) {
     static UIImage *img = nil;
     if (img) return img;
@@ -194,7 +193,7 @@ static UIImage *SLThinSliderThumb(void) {
 
 #define kSLEnabledKey @"SLEnhanceEnabled"
 // 与 control 的 Version 保持一致（0.5.0）。原来写死 1.0.0，设置页标题栏一直显示旧号。
-#define SLVersion @"0.10.9"
+#define SLVersion @"0.10.3"
 
 // v0.4.52：单元格玻璃色搬到 SLGlass（全站二级页共用同一个数），这里不再重复定义。
 
@@ -251,7 +250,7 @@ static CGFloat SLMeasureLeading(UITableView *tv) {
     return 36;   // 卡片左缘 20 + 内边距 16
 }
 
-// 系统 footer 在 tableView 里会被算成单行并右侧截断，
+// 系统 footer 在陌陌的 tableView 里会被算成单行并右侧截断，
 // 所以自己撑一个多行 label；左基线交给 SLAlignBox 自校正（见 SLAlignBox.h 里的说明）。
 static UIView *SLMakeFooter(NSString *text, CGFloat x, CGFloat width) {
     return SLAlignFooter(text, x, width);
@@ -381,6 +380,7 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
 }
 
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.tableView reloadData];
@@ -463,7 +463,6 @@ static UIView *SLMakeHeader(NSString *text, CGFloat x, CGFloat width) {
     cell.detailTextLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
     cell.accessoryView = nil;
-    cell.imageView.image = nil;   // GitHub 行设过图标，复用前必须清掉
     cell.accessoryType = UITableViewCellAccessoryNone;
     cell.detailTextLabel.text = nil;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;

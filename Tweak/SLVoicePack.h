@@ -29,7 +29,7 @@
 + (void)setEnabled:(BOOL)on;
 /// v0.4.40：一次性装填。点一条语音包 = 只为「下一条录音」装一发，
 /// 发送成功后自动清空、落回原声（原声就是「没装填」的自然状态）。
-/// 内存态：重启抖音即回原声。
+/// 内存态：重启陌陌即回原声。
 + (BOOL)isOneShotPending;
 + (void)setOneShotPending:(BOOL)on;
 
@@ -48,7 +48,7 @@ typedef NS_ENUM(NSInteger, SLArmedSource) {
 + (void)selectPack:(NSDictionary *)pack;
 
 /// 抖音版：把这条包装进「下一条录音」的替换槽。
-/// 抖音是录完落盘、直接换文件，
+/// 陌陌版是把包解成 PCM 喂进 AudioStreamBus；抖音是录完落盘、直接换文件，
 /// 所以这里必须把**路径**交给 AWECAAudioReplacer。
 /// 只置 one-shot 标记而不设路径时，录音结束那一刻 hasArmedLocalAudio 判为 NO，
 /// 会掉进 ASR+TTS 分支 —— 用户看到的就是「选了包，发出去还是 AI 音色」。

@@ -74,7 +74,7 @@
 
 #pragma mark - 设置页
 
-// v0.4.4：系统 footer 在 tableView 里会被压成单行、右侧截断，
+// v0.4.4：系统 footer 在陌陌的 tableView 里会被压成单行、右侧截断，
 // 统一改成多行自定义视图（numberOfLines = 0 + 自动高度）
 // v0.4.9.6：与主页一致，分组标题 / footer / 单元格文字统一到同一条左基线
 // v0.4.9.7：同主页 —— 只读已存在的 cell，不再走 rectForRowAtIndexPath（会和 footer 高度互相递归）
